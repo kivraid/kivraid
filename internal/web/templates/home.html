@@ -9,7 +9,7 @@
   {{range .Data.Apps}}
   <a href="{{.LaunchUrl}}" class="card group flex items-center gap-4 p-5 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md">
     {{if .IconMime}}
-    <img class="size-11 shrink-0 rounded-xl object-cover" src="/appicon/{{.ID}}" alt="">
+    <img class="size-11 shrink-0 rounded-xl object-cover" src="/appicon/{{.ID}}?v={{.UpdatedAt.Unix}}" alt="">
     {{else}}
     <span class="app-tile size-11 rounded-xl text-base {{tileClass .Name}}">{{initials .Name}}</span>
     {{end}}

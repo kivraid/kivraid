@@ -336,6 +336,7 @@ func (s *Server) Handler() http.Handler {
 	web.Handle("POST /admin/applications/{id}/rotate-secret", s.requireAdmin(http.HandlerFunc(s.handleAdminAppRotateSecret)))
 	web.Handle("POST /admin/applications/{id}/icon", s.requireAdmin(http.HandlerFunc(s.handleAppIconUpload)))
 	web.Handle("POST /admin/applications/{id}/icon/delete", s.requireAdmin(http.HandlerFunc(s.handleAppIconDelete)))
+	web.Handle("POST /admin/applications/{id}/icon/style", s.requireAdmin(http.HandlerFunc(s.handleAppIconStyle)))
 	web.Handle("POST /admin/applications/{id}/delete", s.requireAdmin(http.HandlerFunc(s.handleAdminAppDelete)))
 
 	web.Handle("GET /admin/ldap", s.requireAdmin(http.HandlerFunc(s.handleAdminLdapList)))

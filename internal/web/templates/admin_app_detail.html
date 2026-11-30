@@ -2,7 +2,7 @@
 <a href="/admin/applications" class="back-link">{{icon "chevron-left" "size-4"}}{{t "Applications"}}</a>
 <div class="mb-8 flex items-center gap-4">
   {{if .Data.App.IconMime}}
-  <img class="size-14 shrink-0 rounded-xl object-cover" src="/appicon/{{.Data.App.ID}}" alt="">
+  <img class="size-14 shrink-0 rounded-xl object-cover" src="/appicon/{{.Data.App.ID}}?v={{.Data.App.UpdatedAt.Unix}}" alt="">
   {{else}}
   <span class="app-tile size-14 rounded-xl text-xl {{tileClass .Data.App.Name}}">{{initials .Data.App.Name}}</span>
   {{end}}

@@ -3,15 +3,17 @@ package web
 import (
 	"bytes"
 	"context"
-	"io"
+	"image"
+	"image/color"
+	"image/png"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/kivraid/kivraid/internal/appicon"
 	"github.com/kivraid/kivraid/internal/sources/local"
 	"github.com/kivraid/kivraid/internal/store"
 	"github.com/kivraid/kivraid/internal/store/sqlcgen"
@@ -172,34 +174,111 @@ func TestApplicationIcon(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Upload a PNG.
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	mw.WriteField("_csrf", csrf)
-	fw, _ := mw.CreateFormFile("icon", "logo.png")
-	fw.Write([]byte("\x89PNG\r\n\x1a\nfake-png-body"))
-	mw.Close()
-	req, _ := http.NewRequest("POST", ts.URL+"/admin/applications/"+appID+"/icon", &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err = c.Do(req)
+	upload := func(data []byte) int {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		mw.WriteField("_csrf", csrf)
+		fw, _ := mw.CreateFormFile("icon", "logo.png")
+		fw.Write(data)
+		mw.Close()
+		req, _ := http.NewRequest("POST", ts.URL+"/admin/applications/"+appID+"/icon", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	// fetchTile returns the served icon, checked to be the square PNG tile.
+	fetchTile := func() image.Image {
+		t.Helper()
+		resp, err := c.Get(ts.URL + "/appicon/" + appID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
+			t.Fatalf("icon fetch: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+		img, err := png.Decode(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != appicon.Size || b.Dy() != appicon.Size {
+			t.Fatalf("tile is %v, want a %d px square", b, appicon.Size)
+		}
+		return img
+	}
+	cornerRGB := func(img image.Image) [3]uint32 {
+		r, g, b, _ := img.At(1, 1).RGBA()
+		return [3]uint32{r >> 8, g >> 8, b >> 8}
+	}
+
+	// Something that only looks like a PNG is refused.
+	if code := upload([]byte("\x89PNG\r\n\x1a\nfake-png-body")); code != http.StatusBadRequest {
+		t.Fatalf("undecodable icon: want 400, got %d", code)
+	}
+
+	// A wide blue logo: by default it is shown whole on its border color.
+	wide := image.NewNRGBA(image.Rect(0, 0, 300, 100))
+	for y := range 100 {
+		for x := range 300 {
+			wide.Set(x, y, color.NRGBA{0, 0, 0xff, 0xff})
+		}
+	}
+	var pngBuf bytes.Buffer
+	png.Encode(&pngBuf, wide)
+	original := pngBuf.Bytes()
+	if code := upload(original); code != http.StatusSeeOther {
+		t.Fatalf("icon upload: want 303, got %d", code)
+	}
+	if got := cornerRGB(fetchTile()); got != [3]uint32{0, 0, 0xff} {
+		t.Fatalf("automatic background: corner %v, want the border blue", got)
+	}
+
+	// Framing settings re-render the tile from the original.
+	resp, err = c.PostForm(ts.URL+"/admin/applications/"+appID+"/icon/style", url.Values{
+		"_csrf": {csrf}, "icon_fit": {"contain"}, "icon_bg": {"white"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("icon upload: want 303, got %d", resp.StatusCode)
+		t.Fatalf("icon style: want 303, got %d", resp.StatusCode)
 	}
-
-	resp, err = c.Get(ts.URL + "/appicon/" + appID)
+	if got := cornerRGB(fetchTile()); got != [3]uint32{0xff, 0xff, 0xff} {
+		t.Fatalf("white background: corner %v", got)
+	}
+	var stored []byte
+	var fit, bg string
+	if err := st.DB.QueryRowContext(ctx, `SELECT icon, icon_fit, icon_bg FROM applications WHERE id = $1`, appID).
+		Scan(&stored, &fit, &bg); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, original) || fit != "contain" || bg != "white" {
+		t.Fatalf("stored: original kept=%v fit=%q bg=%q", bytes.Equal(stored, original), fit, bg)
+	}
+	resp, err = c.PostForm(ts.URL+"/admin/applications/"+appID+"/icon/style", url.Values{
+		"_csrf": {csrf}, "icon_fit": {"stretch"}, "icon_bg": {""},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/png") {
-		t.Fatalf("icon fetch: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown framing: want 400, got %d", resp.StatusCode)
 	}
-	if !bytes.Contains(body, []byte("fake-png-body")) {
-		t.Fatal("icon bytes mismatch")
+
+	// An icon uploaded before tiles existed is rendered on first fetch.
+	if _, err := st.DB.ExecContext(ctx, `UPDATE applications SET icon_tile = NULL WHERE id = $1`, appID); err != nil {
+		t.Fatal(err)
+	}
+	fetchTile()
+	var tile []byte
+	if err := st.DB.QueryRowContext(ctx, `SELECT icon_tile FROM applications WHERE id = $1`, appID).Scan(&tile); err != nil || len(tile) == 0 {
+		t.Fatalf("legacy icon: tile not cached (err %v)", err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kivraid/kivraid/internal/appicon"
 	"github.com/kivraid/kivraid/internal/audit"
 	"github.com/kivraid/kivraid/internal/oidcserver"
 
@@ -841,15 +842,36 @@ func (s *Server) replacePolicy(r *http.Request, appID string) error {
 
 // --- Icons -----------------------------------------------------------------
 
+// handleAppIcon serves an application's tile: the uploaded icon framed in
+// a square (see appicon). Pages link it with ?v=<updated_at> so a new
+// icon or framing shows up at once despite the cache.
 func (s *Server) handleAppIcon(w http.ResponseWriter, r *http.Request) {
-	row, err := s.store.GetApplicationIcon(r.Context(), r.PathValue("id"))
+	id := r.PathValue("id")
+	row, err := s.store.GetApplicationIcon(r.Context(), id)
 	if err != nil || len(row.Icon) == 0 || row.IconMime == nil {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", *row.IconMime)
+	tile := row.IconTile
+	if len(tile) == 0 {
+		// Uploaded before tiles existed: render it once and keep it. An
+		// image that does not decode is served as uploaded.
+		if tile, err = appicon.Render(row.Icon, row.IconFit, row.IconBg); err == nil {
+			if err := s.store.SetApplicationIconTile(r.Context(), sqlcgen.SetApplicationIconTileParams{
+				IconTile: tile, ID: id,
+			}); err != nil {
+				s.log.Warn("cache application icon tile", "app", id, "err", err)
+			}
+		}
+	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.Write(row.Icon)
+	if len(tile) == 0 {
+		w.Header().Set("Content-Type", *row.IconMime)
+		w.Write(row.Icon)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Write(tile)
 }
 
 func (s *Server) handleAppIconUpload(w http.ResponseWriter, r *http.Request) {
@@ -875,18 +897,56 @@ func (s *Server) handleAppIconUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mime := http.DetectContentType(icon)
-	if len(icon) > maxUploadPhotoSize || !slices.Contains(allowedPhotoTypes, mime) {
+	var tile []byte
+	if len(icon) <= maxUploadPhotoSize && slices.Contains(allowedPhotoTypes, mime) {
+		// The tile keeps the application's framing settings. An image that
+		// does not decode leaves it empty and is refused below.
+		if rendered, err := appicon.Render(icon, app.IconFit, app.IconBg); err == nil {
+			tile = rendered
+		}
+	}
+	if len(tile) == 0 {
 		s.renderError(w, r, http.StatusBadRequest, s.t(r, "Unsupported image"),
 			s.t(r, "Use a JPEG, PNG, WebP or GIF up to 1 MB."))
 		return
 	}
 	if err := s.store.UpdateApplicationIcon(r.Context(), sqlcgen.UpdateApplicationIconParams{
-		Icon: icon, IconMime: &mime, UpdatedAt: time.Now().UTC(), ID: app.ID,
+		Icon: icon, IconMime: &mime, IconTile: tile, UpdatedAt: time.Now().UTC(), ID: app.ID,
 	}); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// handleAppIconStyle saves how the icon is framed in its tile and renders
+// the tile again from the original upload.
+func (s *Server) handleAppIconStyle(w http.ResponseWriter, r *http.Request) {
+	app, ok := s.loadApp(w, r)
+	if !ok {
+		return
+	}
+	fit, bg := r.PostFormValue("icon_fit"), r.PostFormValue("icon_bg")
+	if !appicon.ValidFit(fit) || !appicon.ValidBackground(bg) {
+		s.renderError(w, r, http.StatusBadRequest, s.t(r, "Invalid icon settings"),
+			s.t(r, "Choose a framing and a background from the lists."))
+		return
+	}
+	var tile []byte
+	if len(app.Icon) > 0 {
+		var err error
+		if tile, err = appicon.Render(app.Icon, fit, bg); err != nil {
+			// Kept as uploaded; handleAppIcon serves the original.
+			s.log.Warn("render application icon", "app", app.Slug, "err", err)
+		}
+	}
+	if err := s.store.UpdateApplicationIconStyle(r.Context(), sqlcgen.UpdateApplicationIconStyleParams{
+		IconFit: fit, IconBg: bg, IconTile: tile, UpdatedAt: time.Now().UTC(), ID: app.ID,
+	}); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/admin/applications/"+app.ID+"?saved=1", http.StatusSeeOther)
 }
 
 func (s *Server) handleAppIconDelete(w http.ResponseWriter, r *http.Request) {

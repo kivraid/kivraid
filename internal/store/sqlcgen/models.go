@@ -39,6 +39,9 @@ type Application struct {
 	ProxyHosts  string
 	Restricted  bool
 	RequireMfa  bool
+	IconFit     string
+	IconBg      string
+	IconTile    []byte
 }
 
 type AuditLog struct {

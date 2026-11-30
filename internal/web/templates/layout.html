@@ -171,7 +171,7 @@
   <div class="flex items-center gap-4" data-upload>
     <span data-preview data-preview-class="size-12 shrink-0 rounded-xl object-cover">
     {{if .Data.App.IconMime}}
-    <img class="size-12 shrink-0 rounded-xl object-cover" src="/appicon/{{.Data.App.ID}}" alt="">
+    <img class="size-12 shrink-0 rounded-xl object-cover" src="/appicon/{{.Data.App.ID}}?v={{.Data.App.UpdatedAt.Unix}}" alt="">
     {{else}}
     <span class="app-tile size-12 rounded-xl text-lg {{tileClass .Data.App.Name}}">{{initials .Data.App.Name}}</span>
     {{end}}
@@ -193,6 +193,30 @@
     {{end}}
   </div>
   <p class="text-xs text-muted">{{t "Shown in the launcher. JPEG, PNG, WebP or GIF, up to 1 MB."}}</p>
+  {{if .Data.App.IconMime}}
+  <form method="post" action="/admin/applications/{{.Data.App.ID}}/icon/style" class="grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-2" data-autosubmit>
+    <input type="hidden" name="_csrf" value="{{.CSRF}}">
+    <div>
+      <label class="label" for="icon_fit">{{t "Framing"}}</label>
+      <select class="select" id="icon_fit" name="icon_fit">
+        <option value="" {{if eq .Data.App.IconFit ""}}selected{{end}}>{{t "Automatic"}}</option>
+        <option value="cover" {{if eq .Data.App.IconFit "cover"}}selected{{end}}>{{t "Fill (crop)"}}</option>
+        <option value="contain" {{if eq .Data.App.IconFit "contain"}}selected{{end}}>{{t "Fit (margins)"}}</option>
+      </select>
+    </div>
+    <div>
+      <label class="label" for="icon_bg">{{t "Background"}}</label>
+      <select class="select" id="icon_bg" name="icon_bg">
+        <option value="" {{if eq .Data.App.IconBg ""}}selected{{end}}>{{t "Automatic"}}</option>
+        <option value="white" {{if eq .Data.App.IconBg "white"}}selected{{end}}>{{t "White"}}</option>
+        <option value="dark" {{if eq .Data.App.IconBg "dark"}}selected{{end}}>{{t "Dark"}}</option>
+        <option value="transparent" {{if eq .Data.App.IconBg "transparent"}}selected{{end}}>{{t "Transparent"}}</option>
+      </select>
+    </div>
+    <p class="text-xs text-muted sm:col-span-2">{{t "Automatic fills the tile with square images and shows wide or tall ones whole, on the color of their border. The original image is kept: change these at any time."}}</p>
+    <noscript><button type="submit" class="btn-secondary">{{t "Apply"}}</button></noscript>
+  </form>
+  {{end}}
 </div>
 {{end}}
 

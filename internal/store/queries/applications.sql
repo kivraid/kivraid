@@ -35,10 +35,17 @@ SET name = $1, slug = $2, description = $3, launch_url = $4, proxy_hosts = $5, u
 WHERE id = $7;
 
 -- name: UpdateApplicationIcon :exec
-UPDATE applications SET icon = $1, icon_mime = $2, updated_at = $3 WHERE id = $4;
+UPDATE applications SET icon = $1, icon_mime = $2, icon_tile = $3, updated_at = $4 WHERE id = $5;
+
+-- name: UpdateApplicationIconStyle :exec
+UPDATE applications SET icon_fit = $1, icon_bg = $2, icon_tile = $3, updated_at = $4 WHERE id = $5;
+
+-- name: SetApplicationIconTile :exec
+-- Caches a tile rendered for an icon uploaded before tiles existed.
+UPDATE applications SET icon_tile = $1 WHERE id = $2;
 
 -- name: GetApplicationIcon :one
-SELECT icon, icon_mime FROM applications WHERE id = $1;
+SELECT icon, icon_mime, icon_fit, icon_bg, icon_tile FROM applications WHERE id = $1;
 
 -- name: UpdateProviderRedirects :exec
 UPDATE providers

@@ -195,7 +195,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]Group, error) {
 }
 
 const listLaunchableApplications = `-- name: ListLaunchableApplications :many
-SELECT DISTINCT a.id, a.name, a.slug, a.launch_url, a.created_at, a.updated_at, a.kind, a.description, a.icon, a.icon_mime, a.proxy_hosts, a.restricted, a.require_mfa
+SELECT DISTINCT a.id, a.name, a.slug, a.launch_url, a.created_at, a.updated_at, a.kind, a.description, a.icon, a.icon_mime, a.proxy_hosts, a.restricted, a.require_mfa, a.icon_fit, a.icon_bg, a.icon_tile
 FROM applications a
 LEFT JOIN app_policies p ON p.application_id = a.id
 WHERE a.launch_url != ''
@@ -227,6 +227,9 @@ func (q *Queries) ListLaunchableApplications(ctx context.Context, userID string)
 			&i.ProxyHosts,
 			&i.Restricted,
 			&i.RequireMfa,
+			&i.IconFit,
+			&i.IconBg,
+			&i.IconTile,
 		); err != nil {
 			return nil, err
 		}

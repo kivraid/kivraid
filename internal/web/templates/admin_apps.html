@@ -31,7 +31,7 @@
         <td>
           <div class="flex min-w-0 items-center gap-2.5">
             {{if .App.IconMime}}
-            <img class="size-6 shrink-0 rounded-md object-cover" src="/appicon/{{.App.ID}}" alt="">
+            <img class="size-6 shrink-0 rounded-md object-cover" src="/appicon/{{.App.ID}}?v={{.App.UpdatedAt.Unix}}" alt="">
             {{else}}
             <span class="app-tile size-6 rounded-md text-[10px] {{tileClass .App.Name}}">{{initials .App.Name}}</span>
             {{end}}

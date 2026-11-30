@@ -14,7 +14,7 @@ import (
 const createApplication = `-- name: CreateApplication :one
 INSERT INTO applications (id, name, slug, kind, description, launch_url, proxy_hosts, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, name, slug, launch_url, created_at, updated_at, kind, description, icon, icon_mime, proxy_hosts, restricted, require_mfa
+RETURNING id, name, slug, launch_url, created_at, updated_at, kind, description, icon, icon_mime, proxy_hosts, restricted, require_mfa, icon_fit, icon_bg, icon_tile
 `
 
 type CreateApplicationParams struct {
@@ -56,6 +56,9 @@ func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationPa
 		&i.ProxyHosts,
 		&i.Restricted,
 		&i.RequireMfa,
+		&i.IconFit,
+		&i.IconBg,
+		&i.IconTile,
 	)
 	return i, err
 }
@@ -136,7 +139,7 @@ func (q *Queries) DeleteApplication(ctx context.Context, id string) error {
 }
 
 const getApplication = `-- name: GetApplication :one
-SELECT id, name, slug, launch_url, created_at, updated_at, kind, description, icon, icon_mime, proxy_hosts, restricted, require_mfa FROM applications WHERE id = $1
+SELECT id, name, slug, launch_url, created_at, updated_at, kind, description, icon, icon_mime, proxy_hosts, restricted, require_mfa, icon_fit, icon_bg, icon_tile FROM applications WHERE id = $1
 `
 
 func (q *Queries) GetApplication(ctx context.Context, id string) (Application, error) {
@@ -156,23 +159,35 @@ func (q *Queries) GetApplication(ctx context.Context, id string) (Application, e
 		&i.ProxyHosts,
 		&i.Restricted,
 		&i.RequireMfa,
+		&i.IconFit,
+		&i.IconBg,
+		&i.IconTile,
 	)
 	return i, err
 }
 
 const getApplicationIcon = `-- name: GetApplicationIcon :one
-SELECT icon, icon_mime FROM applications WHERE id = $1
+SELECT icon, icon_mime, icon_fit, icon_bg, icon_tile FROM applications WHERE id = $1
 `
 
 type GetApplicationIconRow struct {
 	Icon     []byte
 	IconMime *string
+	IconFit  string
+	IconBg   string
+	IconTile []byte
 }
 
 func (q *Queries) GetApplicationIcon(ctx context.Context, id string) (GetApplicationIconRow, error) {
 	row := q.db.QueryRowContext(ctx, getApplicationIcon, id)
 	var i GetApplicationIconRow
-	err := row.Scan(&i.Icon, &i.IconMime)
+	err := row.Scan(
+		&i.Icon,
+		&i.IconMime,
+		&i.IconFit,
+		&i.IconBg,
+		&i.IconTile,
+	)
 	return i, err
 }
 
@@ -231,7 +246,7 @@ func (q *Queries) GetProviderByClientID(ctx context.Context, clientID string) (P
 }
 
 const listApplicationsAdmin = `-- name: ListApplicationsAdmin :many
-SELECT a.id, a.name, a.slug, a.launch_url, a.created_at, a.updated_at, a.kind, a.description, a.icon, a.icon_mime, a.proxy_hosts, a.restricted, a.require_mfa, p.client_id, p.public, p.redirect_uris
+SELECT a.id, a.name, a.slug, a.launch_url, a.created_at, a.updated_at, a.kind, a.description, a.icon, a.icon_mime, a.proxy_hosts, a.restricted, a.require_mfa, a.icon_fit, a.icon_bg, a.icon_tile, p.client_id, p.public, p.redirect_uris
 FROM applications a
 LEFT JOIN providers p ON p.application_id = a.id
 ORDER BY a.name
@@ -267,6 +282,9 @@ func (q *Queries) ListApplicationsAdmin(ctx context.Context) ([]ListApplications
 			&i.Application.ProxyHosts,
 			&i.Application.Restricted,
 			&i.Application.RequireMfa,
+			&i.Application.IconFit,
+			&i.Application.IconBg,
+			&i.Application.IconTile,
 			&i.ClientID,
 			&i.Public,
 			&i.RedirectUris,
@@ -285,7 +303,7 @@ func (q *Queries) ListApplicationsAdmin(ctx context.Context) ([]ListApplications
 }
 
 const listProxyApplications = `-- name: ListProxyApplications :many
-SELECT id, name, slug, launch_url, created_at, updated_at, kind, description, icon, icon_mime, proxy_hosts, restricted, require_mfa FROM applications WHERE kind = 'proxy' ORDER BY name
+SELECT id, name, slug, launch_url, created_at, updated_at, kind, description, icon, icon_mime, proxy_hosts, restricted, require_mfa, icon_fit, icon_bg, icon_tile FROM applications WHERE kind = 'proxy' ORDER BY name
 `
 
 func (q *Queries) ListProxyApplications(ctx context.Context) ([]Application, error) {
@@ -311,6 +329,9 @@ func (q *Queries) ListProxyApplications(ctx context.Context) ([]Application, err
 			&i.ProxyHosts,
 			&i.Restricted,
 			&i.RequireMfa,
+			&i.IconFit,
+			&i.IconBg,
+			&i.IconTile,
 		); err != nil {
 			return nil, err
 		}
@@ -323,6 +344,21 @@ func (q *Queries) ListProxyApplications(ctx context.Context) ([]Application, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const setApplicationIconTile = `-- name: SetApplicationIconTile :exec
+UPDATE applications SET icon_tile = $1 WHERE id = $2
+`
+
+type SetApplicationIconTileParams struct {
+	IconTile []byte
+	ID       string
+}
+
+// Caches a tile rendered for an icon uploaded before tiles existed.
+func (q *Queries) SetApplicationIconTile(ctx context.Context, arg SetApplicationIconTileParams) error {
+	_, err := q.db.ExecContext(ctx, setApplicationIconTile, arg.IconTile, arg.ID)
+	return err
 }
 
 const updateApplication = `-- name: UpdateApplication :exec
@@ -355,12 +391,13 @@ func (q *Queries) UpdateApplication(ctx context.Context, arg UpdateApplicationPa
 }
 
 const updateApplicationIcon = `-- name: UpdateApplicationIcon :exec
-UPDATE applications SET icon = $1, icon_mime = $2, updated_at = $3 WHERE id = $4
+UPDATE applications SET icon = $1, icon_mime = $2, icon_tile = $3, updated_at = $4 WHERE id = $5
 `
 
 type UpdateApplicationIconParams struct {
 	Icon      []byte
 	IconMime  *string
+	IconTile  []byte
 	UpdatedAt time.Time
 	ID        string
 }
@@ -369,6 +406,30 @@ func (q *Queries) UpdateApplicationIcon(ctx context.Context, arg UpdateApplicati
 	_, err := q.db.ExecContext(ctx, updateApplicationIcon,
 		arg.Icon,
 		arg.IconMime,
+		arg.IconTile,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const updateApplicationIconStyle = `-- name: UpdateApplicationIconStyle :exec
+UPDATE applications SET icon_fit = $1, icon_bg = $2, icon_tile = $3, updated_at = $4 WHERE id = $5
+`
+
+type UpdateApplicationIconStyleParams struct {
+	IconFit   string
+	IconBg    string
+	IconTile  []byte
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) UpdateApplicationIconStyle(ctx context.Context, arg UpdateApplicationIconStyleParams) error {
+	_, err := q.db.ExecContext(ctx, updateApplicationIconStyle,
+		arg.IconFit,
+		arg.IconBg,
+		arg.IconTile,
 		arg.UpdatedAt,
 		arg.ID,
 	)

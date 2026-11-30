@@ -127,6 +127,24 @@ Proxmox) and a generic OIDC reference live in
 
 For apps without native OIDC support, use [forward auth](forward-auth.md).
 
+### Application icon
+
+Each application can have an icon (JPEG, PNG, WebP or GIF, up to 1 MB),
+shown as a square tile in the launcher and the admin pages. Kivraid keeps
+the uploaded image unchanged and renders the tile from it with two
+settings, which you can change at any time without uploading again:
+
+- **Framing**: *Fill (crop)* covers the tile and crops what overflows;
+  *Fit (margins)* shows the whole image with a margin. *Automatic* (the
+  default) fills with square images and fits wide or tall ones, such as a
+  logo with its name beside it.
+- **Background**, behind transparent pixels and the margin: *White*,
+  *Dark*, *Transparent*, or *Automatic* (the default): the color of the
+  image's border when it is opaque, otherwise white, or dark for a light
+  logo meant for dark backgrounds.
+
+An animated GIF shows its first frame.
+
 ### Back-channel logout
 
 If the application supports [OpenID Connect Back-Channel
