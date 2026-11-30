@@ -20,7 +20,7 @@ over the file.
 | `session.lifetime` | `KIVRAID_SESSION_LIFETIME` | `168h` | Absolute maximum session age, measured from login. |
 | `session.idle_timeout` | `KIVRAID_SESSION_IDLE_TIMEOUT` | `0s` | Inactivity timeout (sliding, capped by `lifetime`); `0s` disables it. |
 | `trusted_proxies` | `KIVRAID_TRUSTED_PROXIES` | `[]` | Proxies (IPs or CIDRs) whose `X-Forwarded-For` is trusted for client IPs. |
-| `oidc.signing_algorithm` | `KIVRAID_OIDC_SIGNING_ALGORITHM` | `es256` | ID token signature: `es256` or `rs256`. |
+| `oidc.signing_algorithm` | `KIVRAID_OIDC_SIGNING_ALGORITHM` | `es256` | Default ID token signature: `es256` or `rs256`. Each application can override it ([below](#id-token-signing-algorithm)). |
 | `log_level` | `KIVRAID_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
 
 Durations use Go's syntax (`168h`, `30m`, `90s`, `0s`).
@@ -62,26 +62,50 @@ Kivraid directly could spoof it.
 
 ## ID token signing algorithm
 
-Kivraid signs OIDC ID tokens with **ES256** by default — modern, compact,
+Kivraid signs OIDC ID tokens with **ES256** by default: modern, compact,
 and understood by most clients. A few applications only accept **RS256**
-(the universally supported OIDC baseline); set `oidc.signing_algorithm:
-rs256` for those. RS256 works with every OIDC client, so switching the
-whole instance to it is a safe way to cover a stubborn app.
+(the universally supported OIDC baseline). The algorithm is chosen at two
+levels:
 
-Switching is live and non-disruptive: Kivraid generates the new key on the
-next start and keeps the old public key in its JWKS, so tokens issued
-before the switch still verify. The catch is any app where you *pinned*
-the algorithm (e.g. Immich, SonarQube — see
+- **Per application** (recommended for those few): on the application's
+  page, set **ID token signing algorithm** to `RS256` (or `ES256`). This is
+  the standard client metadata `id_token_signed_response_alg`. Only that
+  application's tokens change; the others keep the instance algorithm.
+- **Instance default**: `oidc.signing_algorithm: es256 | rs256` (or
+  `KIVRAID_OIDC_SIGNING_ALGORITHM`). It applies to every application left
+  on **Instance default**, which is what new and existing applications
+  use until you pick something else.
+
+The application's setting also applies to its ID tokens issued on refresh
+and to the back-channel logout tokens Kivraid sends it.
+
+Kivraid keeps one signing key per algorithm in use and publishes them all
+in its JWKS (`/keys`). The discovery document announces both algorithms
+(`id_token_signing_alg_values_supported: ["ES256", "RS256"]`, the instance
+default first). The key for an algorithm is created the first time it is
+needed (at startup for the instance default, or when you save an
+application that asks for it), and it is published before any token
+signed with it is issued. Changing an application's setting takes effect
+on its next token, without a restart.
+
+Changing the instance default is non-disruptive too: Kivraid creates the
+new key on the next start and keeps the old public key in its JWKS, so
+tokens issued before the switch still verify. The catch is any app where
+you *pinned* the algorithm (e.g. Immich, SonarQube; see
 [integrations](integrations/)): update its setting to match, or its next
-sign-in fails signature verification.
+sign-in fails signature verification. Setting the algorithm on the
+application in Kivraid instead avoids this.
 
 ### Key rotation
 
-The signing key can be rotated by hand (**Settings → System → Rotate key**)
-or automatically every 30, 90 or 180 days (**Settings → Security**). After
-a rotation — or an algorithm switch — the previous keys stay in the JWKS
-for 7 days, well beyond the one-day maximum lifetime of ID and access
-tokens, then are retired automatically.
+The signing keys can be rotated by hand (**Settings → System → Rotate key**)
+or automatically every 30, 90 or 180 days (**Settings → Security**). A
+rotation replaces the key of every algorithm in use. After a rotation (or
+an algorithm switch) the previous keys stay in the JWKS for 7 days, well
+beyond the one-day maximum lifetime of ID and access tokens, then are
+retired automatically. Each algorithm is handled on its own: the ES256 key
+never causes the RS256 key that an application signs with to be retired,
+and vice versa.
 
 ## Connecting an application
 

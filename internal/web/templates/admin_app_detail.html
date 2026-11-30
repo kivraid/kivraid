@@ -10,6 +10,7 @@
     <div class="flex items-center gap-2">
       <h2 class="truncate page-title">{{.Data.App.Name}}</h2>
       {{if .Data.Provider.Public}}<span class="badge">{{t "Public · PKCE"}}</span>{{else}}<span class="badge">{{t "Confidential"}}</span>{{end}}
+      {{if .Data.Provider.IDTokenSignedResponseAlg}}<span class="badge" title="{{t "ID token signing algorithm"}}">{{.Data.Provider.IDTokenSignedResponseAlg}}</span>{{end}}
     </div>
     <p class="mt-0.5 font-mono text-xs text-faint">{{.Data.App.Slug}}</p>
   </div>
@@ -98,6 +99,15 @@
       <label class="label" for="backchannel_logout_uri">{{t "Back-channel logout URI"}} <span class="font-normal text-faint">{{t "(optional)"}}</span></label>
       <input class="input font-mono" id="backchannel_logout_uri" name="backchannel_logout_uri" value="{{.Data.Form.BackchannelURI}}">
       <p class="mt-1.5 text-xs text-muted">{{t "Kivraid posts a logout token here when a user signs out, is signed out by an administrator, or is deactivated, so the application ends its own session. Leave empty if the application does not support back-channel logout."}}</p>
+    </div>
+    <div>
+      <label class="label" for="id_token_signed_response_alg">{{t "ID token signing algorithm"}}</label>
+      <select class="select" id="id_token_signed_response_alg" name="id_token_signed_response_alg">
+        <option value="" {{if not .Data.Form.IDTokenAlg}}selected{{end}}>{{t "Instance default (%s)" .Data.DefaultAlg}}</option>
+        {{range .Data.Algorithms}}<option value="{{.}}" {{if eq . $.Data.Form.IDTokenAlg}}selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
+      <p class="mt-1.5 text-xs text-muted">{{t "The algorithm of the ID tokens and logout tokens issued to this application. Keep the instance default unless the application accepts only one algorithm: some, such as Rancher, require RS256."}}</p>
     </div>
 
     <div class="border-t border-line pt-5">

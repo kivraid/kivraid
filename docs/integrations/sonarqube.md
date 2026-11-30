@@ -55,9 +55,11 @@ The **Issuer URI** is the Kivraid base URL itself (the plugin appends
 `/.well-known/openid-configuration` to discover the endpoints); do not
 add that suffix yourself.
 
-Set **ID token signature algorithm** to match your Kivraid instance —
-`ES256` by default, or `RS256` if you switched it. A mismatch makes every
-login fail signature verification.
+Set **ID token signature algorithm** to match the SonarQube application's
+algorithm in Kivraid: the instance default (`ES256` unless you changed it),
+or the value of **ID token signing algorithm** on the application's page
+if you set one there (for example `RS256`). A mismatch makes every login
+fail signature verification.
 
 **Login strategy** `Preferred username` is the important choice: it uses
 the `preferred_username` claim (e.g. `amelia`) as the SonarQube login.

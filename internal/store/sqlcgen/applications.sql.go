@@ -64,26 +64,27 @@ const createProvider = `-- name: CreateProvider :one
 INSERT INTO providers (id, application_id, client_id, client_secret_hash, client_secret_enc,
                        redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds,
                        refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at,
-                       backchannel_logout_uri)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, application_id, client_id, client_secret_hash, redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds, refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at, client_secret_enc, backchannel_logout_uri
+                       backchannel_logout_uri, id_token_signed_response_alg)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING id, application_id, client_id, client_secret_hash, redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds, refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at, client_secret_enc, backchannel_logout_uri, id_token_signed_response_alg
 `
 
 type CreateProviderParams struct {
-	ID                     string
-	ApplicationID          string
-	ClientID               string
-	ClientSecretHash       *string
-	ClientSecretEnc        []byte
-	RedirectUris           string
-	PostLogoutRedirectUris string
-	Public                 bool
-	AccessTokenTtlSeconds  int64
-	RefreshTokenTtlSeconds int64
-	IDTokenTtlSeconds      int64
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	BackchannelLogoutUri   string
+	ID                       string
+	ApplicationID            string
+	ClientID                 string
+	ClientSecretHash         *string
+	ClientSecretEnc          []byte
+	RedirectUris             string
+	PostLogoutRedirectUris   string
+	Public                   bool
+	AccessTokenTtlSeconds    int64
+	RefreshTokenTtlSeconds   int64
+	IDTokenTtlSeconds        int64
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+	BackchannelLogoutUri     string
+	IDTokenSignedResponseAlg string
 }
 
 func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) (Provider, error) {
@@ -102,6 +103,7 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.BackchannelLogoutUri,
+		arg.IDTokenSignedResponseAlg,
 	)
 	var i Provider
 	err := row.Scan(
@@ -119,6 +121,7 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 		&i.UpdatedAt,
 		&i.ClientSecretEnc,
 		&i.BackchannelLogoutUri,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
@@ -174,7 +177,7 @@ func (q *Queries) GetApplicationIcon(ctx context.Context, id string) (GetApplica
 }
 
 const getProviderByApplication = `-- name: GetProviderByApplication :one
-SELECT id, application_id, client_id, client_secret_hash, redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds, refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at, client_secret_enc, backchannel_logout_uri FROM providers WHERE application_id = $1
+SELECT id, application_id, client_id, client_secret_hash, redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds, refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at, client_secret_enc, backchannel_logout_uri, id_token_signed_response_alg FROM providers WHERE application_id = $1
 `
 
 func (q *Queries) GetProviderByApplication(ctx context.Context, applicationID string) (Provider, error) {
@@ -195,12 +198,13 @@ func (q *Queries) GetProviderByApplication(ctx context.Context, applicationID st
 		&i.UpdatedAt,
 		&i.ClientSecretEnc,
 		&i.BackchannelLogoutUri,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
 
 const getProviderByClientID = `-- name: GetProviderByClientID :one
-SELECT id, application_id, client_id, client_secret_hash, redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds, refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at, client_secret_enc, backchannel_logout_uri FROM providers WHERE client_id = $1
+SELECT id, application_id, client_id, client_secret_hash, redirect_uris, post_logout_redirect_uris, public, access_token_ttl_seconds, refresh_token_ttl_seconds, id_token_ttl_seconds, created_at, updated_at, client_secret_enc, backchannel_logout_uri, id_token_signed_response_alg FROM providers WHERE client_id = $1
 `
 
 func (q *Queries) GetProviderByClientID(ctx context.Context, clientID string) (Provider, error) {
@@ -221,6 +225,7 @@ func (q *Queries) GetProviderByClientID(ctx context.Context, clientID string) (P
 		&i.UpdatedAt,
 		&i.ClientSecretEnc,
 		&i.BackchannelLogoutUri,
+		&i.IDTokenSignedResponseAlg,
 	)
 	return i, err
 }
@@ -374,19 +379,20 @@ const updateProviderRedirects = `-- name: UpdateProviderRedirects :exec
 UPDATE providers
 SET redirect_uris = $1, post_logout_redirect_uris = $2,
     access_token_ttl_seconds = $3, refresh_token_ttl_seconds = $4, id_token_ttl_seconds = $5,
-    updated_at = $6, backchannel_logout_uri = $7
-WHERE id = $8
+    updated_at = $6, backchannel_logout_uri = $7, id_token_signed_response_alg = $8
+WHERE id = $9
 `
 
 type UpdateProviderRedirectsParams struct {
-	RedirectUris           string
-	PostLogoutRedirectUris string
-	AccessTokenTtlSeconds  int64
-	RefreshTokenTtlSeconds int64
-	IDTokenTtlSeconds      int64
-	UpdatedAt              time.Time
-	BackchannelLogoutUri   string
-	ID                     string
+	RedirectUris             string
+	PostLogoutRedirectUris   string
+	AccessTokenTtlSeconds    int64
+	RefreshTokenTtlSeconds   int64
+	IDTokenTtlSeconds        int64
+	UpdatedAt                time.Time
+	BackchannelLogoutUri     string
+	IDTokenSignedResponseAlg string
+	ID                       string
 }
 
 func (q *Queries) UpdateProviderRedirects(ctx context.Context, arg UpdateProviderRedirectsParams) error {
@@ -398,6 +404,7 @@ func (q *Queries) UpdateProviderRedirects(ctx context.Context, arg UpdateProvide
 		arg.IDTokenTtlSeconds,
 		arg.UpdatedAt,
 		arg.BackchannelLogoutUri,
+		arg.IDTokenSignedResponseAlg,
 		arg.ID,
 	)
 	return err

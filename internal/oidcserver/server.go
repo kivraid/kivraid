@@ -75,7 +75,11 @@ func New(ctx context.Context, cfg config.Config, st *store.Store, log *slog.Logg
 		},
 	}
 
-	opts := []op.Option{op.WithLogger(log)}
+	opts := []op.Option{
+		op.WithLogger(log),
+		// Lets SigningKey pick the requesting application's algorithm.
+		op.WithHttpInterceptors(clientSlotInterceptor),
+	}
 	if strings.HasPrefix(cfg.BaseURL, "http://") {
 		// Development / behind-TLS-proxy setups; the issuer check requires
 		// https otherwise.

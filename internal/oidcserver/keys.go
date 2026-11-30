@@ -52,36 +52,42 @@ func generateKey(alg jose.SignatureAlgorithm) (crypto.Signer, error) {
 }
 
 // loadSigningKeys decrypts every active signing key (all are published in
-// the JWKS so tokens signed before an algorithm switch still verify) and
-// returns the one matching alg, generating and persisting it on first use.
-func loadSigningKeys(ctx context.Context, st *store.Store, sealKey [32]byte, alg jose.SignatureAlgorithm) (active *signingKey, all []*signingKey, err error) {
+// the JWKS so tokens signed before an algorithm switch or a rotation still
+// verify) and returns the signer of each algorithm present: its newest key.
+// A key is generated and persisted for each algorithm of want that has none
+// yet.
+func loadSigningKeys(ctx context.Context, st *store.Store, sealKey [32]byte, want ...jose.SignatureAlgorithm) (signers map[jose.SignatureAlgorithm]*signingKey, all []*signingKey, err error) {
 	rows, err := st.GetActiveSigningKeys(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	signers = make(map[jose.SignatureAlgorithm]*signingKey)
 	for _, row := range rows {
 		k, err := decryptSigningKey(row, sealKey)
 		if err != nil {
 			return nil, nil, err
 		}
 		all = append(all, k)
-		if k.alg == alg && active == nil {
-			active = k
+		// Rows come newest first: the first key of an algorithm signs.
+		if signers[k.alg] == nil {
+			signers[k.alg] = k
 		}
 	}
-	if active != nil {
-		return active, all, nil
+	for _, alg := range want {
+		if signers[alg] != nil {
+			continue
+		}
+		// No key for this algorithm yet: generate and persist one. Keys of
+		// other algorithms stay active, so their public halves stay in the
+		// JWKS.
+		k, err := generateAndStoreKey(ctx, st, sealKey, alg)
+		if err != nil {
+			return nil, nil, err
+		}
+		signers[alg] = k
+		all = append(all, k)
 	}
-
-	// No key for the requested algorithm yet: generate and persist one.
-	// Any existing key of a different algorithm is left active so its
-	// public half stays in the JWKS.
-	active, err = generateAndStoreKey(ctx, st, sealKey, alg)
-	if err != nil {
-		return nil, nil, err
-	}
-	all = append(all, active)
-	return active, all, nil
+	return signers, all, nil
 }
 
 // generateAndStoreKey creates a fresh private key for alg, seals it, and

@@ -44,11 +44,21 @@ type Storage struct {
 	// be rotated at runtime.
 	signingSealKey [32]byte
 
-	// keyMu guards the signing material, which manual rotation swaps out
-	// while the provider may be signing tokens concurrently.
+	// defaultAlg is the instance algorithm (oidc.signing_algorithm), used
+	// for applications without an id_token_signed_response_alg setting.
+	defaultAlg jose.SignatureAlgorithm
+
+	// keyMu guards the signing material, which rotation and the first use
+	// of an algorithm swap out while the provider may be signing tokens
+	// concurrently.
 	keyMu sync.RWMutex
-	key   *signingKey // the key tokens are signed with (the configured alg)
-	keys  []op.Key    // all active public keys, published in the JWKS
+	// genMu serializes the creation of a key on first use of an algorithm.
+	genMu sync.Mutex
+	// signers holds the key tokens are signed with, per algorithm: the
+	// instance default always, and every other algorithm that has a key
+	// (generated when an application first asks for it).
+	signers map[jose.SignatureAlgorithm]*signingKey
+	keys    []op.Key // all active public keys, published in the JWKS
 
 	// accessCheck, set by the web layer, decides whether a user may still
 	// use a client: the account is active and the application's access
@@ -65,8 +75,21 @@ func (s *Storage) SetAccessCheck(check func(ctx context.Context, clientID, userI
 var _ op.Storage = (*Storage)(nil)
 var _ op.CanSetUserinfoFromRequest = (*Storage)(nil)
 
+// NewStorage loads the signing keys, generating the missing ones: a key for
+// the instance algorithm alg, and one for each algorithm an application
+// asks for, so its key is in the JWKS before the first token it signs.
 func NewStorage(ctx context.Context, st *store.Store, sealKey, clientSecretKey [32]byte, issuer string, alg jose.SignatureAlgorithm) (*Storage, error) {
-	active, all, err := loadSigningKeys(ctx, st, sealKey, alg)
+	want := []jose.SignatureAlgorithm{alg}
+	used, err := st.ListClientSigningAlgorithms(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("signing key: %w", err)
+	}
+	for _, u := range used {
+		if a := clientAlgorithm(u); a != "" && !slices.Contains(want, a) {
+			want = append(want, a)
+		}
+	}
+	signers, all, err := loadSigningKeys(ctx, st, sealKey, want...)
 	if err != nil {
 		return nil, fmt.Errorf("signing key: %w", err)
 	}
@@ -75,7 +98,8 @@ func NewStorage(ctx context.Context, st *store.Store, sealKey, clientSecretKey [
 		issuer:          issuer,
 		clientSecretKey: clientSecretKey,
 		signingSealKey:  sealKey,
-		key:             active,
+		defaultAlg:      alg,
+		signers:         signers,
 		keys:            publicKeys(all),
 	}, nil
 }
@@ -89,33 +113,77 @@ func publicKeys(all []*signingKey) []op.Key {
 	return keys
 }
 
-// RotateSigningKey generates a fresh key for the currently active algorithm
-// and makes it the signer. Existing keys stay active and published in the
-// JWKS, so tokens issued before the rotation keep verifying until they
-// expire.
+// RotateSigningKey generates a fresh key for every algorithm in use and
+// makes each the signer of its algorithm. Existing keys stay active and
+// published in the JWKS, so tokens issued before the rotation keep
+// verifying until they expire.
 func (s *Storage) RotateSigningKey(ctx context.Context) error {
-	s.keyMu.RLock()
-	alg := s.key.alg
-	s.keyMu.RUnlock()
-
-	if _, err := generateAndStoreKey(ctx, s.store, s.signingSealKey, alg); err != nil {
-		return err
+	for _, alg := range s.SigningAlgorithmsInUse() {
+		if _, err := generateAndStoreKey(ctx, s.store, s.signingSealKey, jose.SignatureAlgorithm(alg)); err != nil {
+			return err
+		}
 	}
-	// Reload the full set; the just-created key is the newest and becomes
-	// the active signer (GetActiveSigningKeys orders by created_at DESC).
-	return s.reloadKeys(ctx, alg)
+	// Reload the full set; the just-created keys are the newest and become
+	// the signers (GetActiveSigningKeys orders by created_at DESC).
+	return s.reloadKeys(ctx)
 }
 
-func (s *Storage) reloadKeys(ctx context.Context, alg jose.SignatureAlgorithm) error {
-	active, all, err := loadSigningKeys(ctx, s.store, s.signingSealKey, alg)
+// reloadKeys reads the active keys from the store again, generating a key
+// for each algorithm of want that has none (the instance algorithm always).
+// Reading first picks up a key another Kivraid instance sharing the
+// database may have created.
+func (s *Storage) reloadKeys(ctx context.Context, want ...jose.SignatureAlgorithm) error {
+	signers, all, err := loadSigningKeys(ctx, s.store, s.signingSealKey, append(want, s.defaultAlg)...)
 	if err != nil {
 		return err
 	}
 	s.keyMu.Lock()
-	s.key = active
+	s.signers = signers
 	s.keys = publicKeys(all)
 	s.keyMu.Unlock()
 	return nil
+}
+
+// signer returns the key that signs with alg, creating it on first use.
+// The new key joins the JWKS before any token it signs is handed out.
+func (s *Storage) signer(ctx context.Context, alg jose.SignatureAlgorithm) (*signingKey, error) {
+	s.keyMu.RLock()
+	k := s.signers[alg]
+	s.keyMu.RUnlock()
+	if k != nil {
+		return k, nil
+	}
+	// Serialize generation so concurrent first uses do not each mint a key.
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	s.keyMu.RLock()
+	k = s.signers[alg]
+	s.keyMu.RUnlock()
+	if k != nil {
+		return k, nil
+	}
+	if err := s.reloadKeys(ctx, alg); err != nil {
+		return nil, err
+	}
+	s.keyMu.RLock()
+	defer s.keyMu.RUnlock()
+	return s.signers[alg], nil
+}
+
+// EnsureSigningKey makes sure a key for an application's ID token
+// algorithm exists and is published, so relying parties can fetch it from
+// the JWKS before the first token it signs. alg is "" (the instance
+// default, always present), "ES256" or "RS256".
+func (s *Storage) EnsureSigningKey(ctx context.Context, alg string) error {
+	a, ok := ParseClientAlgorithm(alg)
+	if !ok {
+		return fmt.Errorf("unsupported ID token signing algorithm %q", alg)
+	}
+	if a == "" {
+		return nil
+	}
+	_, err := s.signer(ctx, jose.SignatureAlgorithm(a))
+	return err
 }
 
 // KeyRetirementGrace is how long previous keys stay published after the
@@ -124,36 +192,64 @@ func (s *Storage) reloadKeys(ctx context.Context, alg jose.SignatureAlgorithm) e
 // have refreshed their cached JWKS.
 const KeyRetirementGrace = 7 * 24 * time.Hour
 
-// MaintainSigningKeys rotates the signer once it is older than rotateEvery
-// (0 disables automatic rotation) and unpublishes previous keys once the
-// signer has been in service for KeyRetirementGrace. It reports whether it
-// rotated and how many keys it retired. Run it periodically.
+// MaintainSigningKeys rotates the signers once they are older than
+// rotateEvery (0 disables automatic rotation) and unpublishes the previous
+// keys of an algorithm once its signer has been in service for
+// KeyRetirementGrace. Each algorithm is handled on its own: the signer of
+// one never retires the keys of the other. It reports whether it rotated
+// and how many keys it retired. Run it periodically.
 func (s *Storage) MaintainSigningKeys(ctx context.Context, rotateEvery time.Duration, now time.Time) (rotated bool, retired int64, err error) {
 	s.keyMu.RLock()
-	current := s.key
+	current := make([]*signingKey, 0, len(s.signers))
+	for _, k := range s.signers {
+		current = append(current, k)
+	}
 	s.keyMu.RUnlock()
 
-	if rotateEvery > 0 && now.Sub(current.created) >= rotateEvery {
-		if err := s.RotateSigningKey(ctx); err != nil {
-			return false, 0, err
+	if rotateEvery > 0 {
+		for _, k := range current {
+			if now.Sub(k.created) < rotateEvery {
+				continue
+			}
+			if _, err := generateAndStoreKey(ctx, s.store, s.signingSealKey, k.alg); err != nil {
+				return rotated, 0, err
+			}
+			rotated = true
 		}
-		return true, 0, nil
+		if rotated {
+			return true, 0, s.reloadKeys(ctx)
+		}
 	}
-	if now.Sub(current.created) < KeyRetirementGrace || s.PublishedKeyCount() <= 1 {
+	for _, k := range current {
+		if now.Sub(k.created) < KeyRetirementGrace {
+			continue
+		}
+		n, err := s.store.RetireSigningKeysExcept(ctx, sqlcgen.RetireSigningKeysExceptParams{
+			Alg: string(k.alg), ID: k.id,
+		})
+		if err != nil {
+			return false, retired, err
+		}
+		retired += n
+	}
+	if retired == 0 {
 		return false, 0, nil
 	}
-	retired, err = s.store.RetireSigningKeysExcept(ctx, current.id)
-	if err != nil || retired == 0 {
-		return false, retired, err
-	}
-	return false, retired, s.reloadKeys(ctx, current.alg)
+	return false, retired, s.reloadKeys(ctx)
 }
 
-// SigningKeyCreated reports when the current signing key was generated.
+// SigningKeyCreated reports when the oldest current signing key was
+// generated: the next one due for rotation.
 func (s *Storage) SigningKeyCreated() time.Time {
 	s.keyMu.RLock()
 	defer s.keyMu.RUnlock()
-	return s.key.created
+	var oldest time.Time
+	for _, k := range s.signers {
+		if oldest.IsZero() || k.created.Before(oldest) {
+			oldest = k.created
+		}
+	}
+	return oldest
 }
 
 // SealClientSecret encrypts a client secret for storage.
@@ -598,16 +694,29 @@ func (s *Storage) SubjectFromIDTokenHint(hint string) (string, error) {
 
 // --- Signing keys --------------------------------------------------------
 
-func (s *Storage) SigningKey(context.Context) (op.SigningKey, error) {
-	s.keyMu.RLock()
-	defer s.keyMu.RUnlock()
-	return s.key, nil
+// SigningKey returns the key for the token being issued: the one of the
+// requesting application's id_token_signed_response_alg, recorded in the
+// request context by GetClientByClientID, or the instance key when the
+// application has no setting or the client is not known (see clientalg.go).
+func (s *Storage) SigningKey(ctx context.Context) (op.SigningKey, error) {
+	alg := requestClientAlgorithm(ctx)
+	if alg == "" {
+		alg = s.defaultAlg
+	}
+	return s.signer(ctx, alg)
 }
 
+// SignatureAlgorithms feeds id_token_signing_alg_values_supported in the
+// discovery document: every algorithm an application may choose, the
+// instance default first.
 func (s *Storage) SignatureAlgorithms(context.Context) ([]jose.SignatureAlgorithm, error) {
-	s.keyMu.RLock()
-	defer s.keyMu.RUnlock()
-	return []jose.SignatureAlgorithm{s.key.alg}, nil
+	algs := []jose.SignatureAlgorithm{s.defaultAlg}
+	for _, a := range SupportedClientAlgorithms {
+		if alg := jose.SignatureAlgorithm(a); alg != s.defaultAlg {
+			algs = append(algs, alg)
+		}
+	}
+	return algs, nil
 }
 
 func (s *Storage) KeySet(context.Context) ([]op.Key, error) {
@@ -616,16 +725,29 @@ func (s *Storage) KeySet(context.Context) ([]op.Key, error) {
 	return s.keys, nil
 }
 
-// ActiveSigningAlgorithm reports the algorithm ID tokens are signed with.
+// ActiveSigningAlgorithm reports the instance algorithm: the one ID tokens
+// are signed with unless the application chose another.
 func (s *Storage) ActiveSigningAlgorithm() string {
-	s.keyMu.RLock()
-	defer s.keyMu.RUnlock()
-	return string(s.key.alg)
+	return string(s.defaultAlg)
 }
 
-// PublishedKeyCount reports how many public keys the JWKS exposes (more
-// than one after an algorithm switch or a key rotation, while tokens signed
-// by the previous key still verify).
+// SigningAlgorithmsInUse lists the algorithms that currently have a signing
+// key, the instance default first.
+func (s *Storage) SigningAlgorithmsInUse() []string {
+	s.keyMu.RLock()
+	defer s.keyMu.RUnlock()
+	algs := []string{string(s.defaultAlg)}
+	for _, a := range SupportedClientAlgorithms {
+		if s.signers[jose.SignatureAlgorithm(a)] != nil && a != string(s.defaultAlg) {
+			algs = append(algs, a)
+		}
+	}
+	return algs
+}
+
+// PublishedKeyCount reports how many public keys the JWKS exposes (one per
+// algorithm in use, plus previous keys after an algorithm switch or a key
+// rotation, while tokens they signed still verify).
 func (s *Storage) PublishedKeyCount() int {
 	s.keyMu.RLock()
 	defer s.keyMu.RUnlock()
@@ -639,6 +761,9 @@ func (s *Storage) GetClientByClientID(ctx context.Context, clientID string) (op.
 	if err != nil {
 		return nil, notFound(err)
 	}
+	// The token about to be signed for this client, if any, uses its
+	// algorithm (see SigningKey).
+	noteClientAlgorithm(ctx, clientAlgorithm(provider.IDTokenSignedResponseAlg))
 	return client{p: provider}, nil
 }
 

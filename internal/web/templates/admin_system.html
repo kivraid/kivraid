@@ -24,7 +24,8 @@
       <div class="min-w-0">
         <h3 class="text-sm font-semibold">{{t "Signing keys"}}</h3>
         <p class="mt-1 text-sm text-muted">
-          {{t "Active algorithm"}} <code class="code-inline">{{.Data.SigningAlg}}</code> ·
+          {{t "Default algorithm"}} <code class="code-inline">{{.Data.SigningAlg}}</code> ·
+          {{range .Data.OtherAlgs}}<code class="code-inline">{{.}}</code> {{t "for the applications that chose it"}} ·{{end}}
           {{tn .Data.PublishedKeys "%d key published in the JWKS." "%d keys published in the JWKS."}}
         </p>
       </div>

@@ -46,8 +46,11 @@ type appForm struct {
 	// BackchannelURI receives logout tokens when a user's session ends
 	// (OpenID Connect Back-Channel Logout); empty when unsupported.
 	BackchannelURI string
-	ProxyHosts     string
-	Public         bool
+	// IDTokenAlg is the application's id_token_signed_response_alg:
+	// "" (the instance algorithm), "ES256" or "RS256".
+	IDTokenAlg string
+	ProxyHosts string
+	Public     bool
 	// Token lifetimes as typed ("5m", "30d", or seconds), re-displayed
 	// verbatim after a validation error; see lifetimes.
 	AccessTTL  string
@@ -177,6 +180,10 @@ type adminAppDetailData struct {
 	ClientSecret string // decrypted; empty for legacy hashed-only rows
 	Snippets     []setupSnippet
 	Preset       string
+	// DefaultAlg is the instance ID token algorithm, and Algorithms the
+	// ones an application may choose instead.
+	DefaultAlg string
+	Algorithms []string
 }
 
 func (s *Server) handleAdminApps(w http.ResponseWriter, r *http.Request) {
@@ -225,6 +232,7 @@ func parseAppForm(r *http.Request) appForm {
 		RedirectURIs:   r.PostFormValue("redirect_uris"),
 		PostLogoutURIs: r.PostFormValue("post_logout_uris"),
 		BackchannelURI: strings.TrimSpace(r.PostFormValue("backchannel_logout_uri")),
+		IDTokenAlg:     strings.TrimSpace(r.PostFormValue("id_token_signed_response_alg")),
 		ProxyHosts:     r.PostFormValue("proxy_hosts"),
 		Public:         r.PostFormValue("client_type") == "public",
 		AccessTTL:      ttlField(r.PostFormValue("access_ttl"), 300),
@@ -322,6 +330,11 @@ func (f *appForm) validate() (redirects, postLogout []string, err error) {
 			return nil, nil, errorf("The back-channel logout URI must be an absolute http or https URL.")
 		}
 	}
+	alg, ok := oidcserver.ParseClientAlgorithm(f.IDTokenAlg)
+	if !ok {
+		return nil, nil, errorf("The ID token signing algorithm must be ES256 or RS256.")
+	}
+	f.IDTokenAlg = alg
 	return redirects, postLogout, nil
 }
 
@@ -449,9 +462,10 @@ func (s *Server) handleAdminAppCreate(w http.ResponseWriter, r *http.Request) {
 		ID: uuid.NewString(), ApplicationID: app.ID, ClientID: clientID,
 		ClientSecretHash: secretHash, ClientSecretEnc: secretEnc,
 		RedirectUris: jsonList(redirects), PostLogoutRedirectUris: jsonList(postLogout),
-		BackchannelLogoutUri:  form.BackchannelURI,
-		Public:                form.Public,
-		AccessTokenTtlSeconds: 300, RefreshTokenTtlSeconds: 30 * 24 * 3600, IDTokenTtlSeconds: 3600,
+		BackchannelLogoutUri:     form.BackchannelURI,
+		IDTokenSignedResponseAlg: form.IDTokenAlg,
+		Public:                   form.Public,
+		AccessTokenTtlSeconds:    300, RefreshTokenTtlSeconds: 30 * 24 * 3600, IDTokenTtlSeconds: 3600,
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
@@ -515,6 +529,7 @@ func (s *Server) renderAppDetail(w http.ResponseWriter, r *http.Request, app sql
 		RedirectURIs:   strings.Join(decodeList(provider.RedirectUris), "\n"),
 		PostLogoutURIs: strings.Join(decodeList(provider.PostLogoutRedirectUris), "\n"),
 		BackchannelURI: provider.BackchannelLogoutUri,
+		IDTokenAlg:     provider.IDTokenSignedResponseAlg,
 		Public:         provider.Public,
 		AccessTTL:      formatDurationSeconds(provider.AccessTokenTtlSeconds),
 		RefreshTTL:     formatDurationSeconds(provider.RefreshTokenTtlSeconds),
@@ -545,7 +560,9 @@ func (s *Server) renderAppDetail(w http.ResponseWriter, r *http.Request, app sql
 			Snippets: renderSetupSnippets(setupValues{
 				Issuer: s.issuer(), ClientID: provider.ClientID, ClientSecret: secret, Public: provider.Public,
 			}),
-			Preset: "generic",
+			Preset:     "generic",
+			DefaultAlg: s.oidcStore.ActiveSigningAlgorithm(),
+			Algorithms: oidcserver.SupportedClientAlgorithms,
 		},
 	})
 }
@@ -608,10 +625,17 @@ func (s *Server) handleAdminAppUpdate(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	// Publish the key of the chosen algorithm before the application can
+	// be issued a token signed with it.
+	if err := s.oidcStore.EnsureSigningKey(r.Context(), form.IDTokenAlg); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	if err := s.store.UpdateProviderRedirects(r.Context(), sqlcgen.UpdateProviderRedirectsParams{
 		RedirectUris: jsonList(redirects), PostLogoutRedirectUris: jsonList(postLogout),
-		BackchannelLogoutUri:  form.BackchannelURI,
-		AccessTokenTtlSeconds: accessTTL, RefreshTokenTtlSeconds: refreshTTL,
+		BackchannelLogoutUri:     form.BackchannelURI,
+		IDTokenSignedResponseAlg: form.IDTokenAlg,
+		AccessTokenTtlSeconds:    accessTTL, RefreshTokenTtlSeconds: refreshTTL,
 		IDTokenTtlSeconds: idTTL, UpdatedAt: now, ID: provider.ID,
 	}); err != nil {
 		s.serverError(w, r, err)

@@ -87,8 +87,9 @@ dark on the right.</sub>
 ## Features
 
 - **OpenID Connect provider** — authorization code flow with PKCE, refresh
-  token rotation, discovery, JWKS (ES256, keys encrypted at rest),
-  userinfo, introspection, revocation, RP-initiated and back-channel logout
+  token rotation, discovery, JWKS (ES256 or RS256 per application, keys
+  encrypted at rest), userinfo, introspection, revocation, RP-initiated and
+  back-channel logout
   (applications are told when a user's Kivraid session ends).
 - **Forward auth** — protect apps without native SSO via Traefik, nginx or
   Caddy, on any host: each gets its own session through a one-time code

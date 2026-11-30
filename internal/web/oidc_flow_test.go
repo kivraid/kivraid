@@ -38,6 +38,13 @@ const (
 // must match the listen address) with one user and one confidential client.
 func startIssuer(t *testing.T, public bool) (issuer string, st *store.Store) {
 	t.Helper()
+	return startIssuerAlg(t, public, "")
+}
+
+// startIssuerAlg is startIssuer with the instance ID token algorithm
+// (oidc.signing_algorithm: "es256", "rs256", or "" for the default).
+func startIssuerAlg(t *testing.T, public bool, instanceAlg string) (issuer string, st *store.Store) {
+	t.Helper()
 	ctx := context.Background()
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -86,7 +93,8 @@ func startIssuer(t *testing.T, public bool) (issuer string, st *store.Store) {
 	}
 
 	cfg := config.Config{BaseURL: issuer, SecretKey: strings.Repeat("k", 32),
-		Session: config.Session{Lifetime: config.Duration(7 * 24 * time.Hour)}}
+		Session: config.Session{Lifetime: config.Duration(7 * 24 * time.Hour)},
+		OIDC:    config.OIDC{SigningAlgorithm: instanceAlg}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	provider, storage, err := oidcserver.New(ctx, cfg, st, log)
 	if err != nil {

@@ -345,18 +345,48 @@ func (q *Queries) GetRefreshToken(ctx context.Context, id string) (RefreshToken,
 	return i, err
 }
 
+const listClientSigningAlgorithms = `-- name: ListClientSigningAlgorithms :many
+SELECT DISTINCT id_token_signed_response_alg FROM providers
+WHERE id_token_signed_response_alg != ''
+`
+
+// The ID token algorithms applications ask for, beyond the instance default.
+func (q *Queries) ListClientSigningAlgorithms(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listClientSigningAlgorithms)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id_token_signed_response_alg string
+		if err := rows.Scan(&id_token_signed_response_alg); err != nil {
+			return nil, err
+		}
+		items = append(items, id_token_signed_response_alg)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOIDCSessionsBySID = `-- name: ListOIDCSessionsBySID :many
-SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri
+SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri, p.id_token_signed_response_alg
 FROM oidc_sessions s
 JOIN providers p ON p.client_id = s.client_id
 WHERE s.sid = $1
 `
 
 type ListOIDCSessionsBySIDRow struct {
-	Sid                  string
-	ClientID             string
-	UserID               string
-	BackchannelLogoutUri string
+	Sid                      string
+	ClientID                 string
+	UserID                   string
+	BackchannelLogoutUri     string
+	IDTokenSignedResponseAlg string
 }
 
 func (q *Queries) ListOIDCSessionsBySID(ctx context.Context, sid string) ([]ListOIDCSessionsBySIDRow, error) {
@@ -373,6 +403,7 @@ func (q *Queries) ListOIDCSessionsBySID(ctx context.Context, sid string) ([]List
 			&i.ClientID,
 			&i.UserID,
 			&i.BackchannelLogoutUri,
+			&i.IDTokenSignedResponseAlg,
 		); err != nil {
 			return nil, err
 		}
@@ -388,17 +419,18 @@ func (q *Queries) ListOIDCSessionsBySID(ctx context.Context, sid string) ([]List
 }
 
 const listOIDCSessionsByUser = `-- name: ListOIDCSessionsByUser :many
-SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri
+SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri, p.id_token_signed_response_alg
 FROM oidc_sessions s
 JOIN providers p ON p.client_id = s.client_id
 WHERE s.user_id = $1
 `
 
 type ListOIDCSessionsByUserRow struct {
-	Sid                  string
-	ClientID             string
-	UserID               string
-	BackchannelLogoutUri string
+	Sid                      string
+	ClientID                 string
+	UserID                   string
+	BackchannelLogoutUri     string
+	IDTokenSignedResponseAlg string
 }
 
 func (q *Queries) ListOIDCSessionsByUser(ctx context.Context, userID string) ([]ListOIDCSessionsByUserRow, error) {
@@ -415,6 +447,7 @@ func (q *Queries) ListOIDCSessionsByUser(ctx context.Context, userID string) ([]
 			&i.ClientID,
 			&i.UserID,
 			&i.BackchannelLogoutUri,
+			&i.IDTokenSignedResponseAlg,
 		); err != nil {
 			return nil, err
 		}
@@ -455,12 +488,18 @@ func (q *Queries) RecordOIDCSession(ctx context.Context, arg RecordOIDCSessionPa
 }
 
 const retireSigningKeysExcept = `-- name: RetireSigningKeysExcept :execrows
-UPDATE signing_keys SET active = FALSE WHERE active = TRUE AND id != $1
+UPDATE signing_keys SET active = FALSE WHERE active = TRUE AND alg = $1 AND id != $2
 `
 
-// Unpublishes every active key but the signer.
-func (q *Queries) RetireSigningKeysExcept(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, retireSigningKeysExcept, id)
+type RetireSigningKeysExceptParams struct {
+	Alg string
+	ID  string
+}
+
+// Unpublishes every active key of one algorithm but its signer; keys of the
+// other algorithm keep signing for the applications that use it.
+func (q *Queries) RetireSigningKeysExcept(ctx context.Context, arg RetireSigningKeysExceptParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retireSigningKeysExcept, arg.Alg, arg.ID)
 	if err != nil {
 		return 0, err
 	}

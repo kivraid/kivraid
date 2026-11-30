@@ -37,8 +37,8 @@ func TestSigningKeyByAlgorithmAndSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s1.key.alg != jose.ES256 {
-		t.Fatalf("signing alg: want ES256, got %s", s1.key.alg)
+	if s1.signers[jose.ES256] == nil || len(s1.signers) != 1 {
+		t.Fatalf("signers: want ES256 only, got %v", s1.signers)
 	}
 	if len(s1.keys) != 1 {
 		t.Fatalf("JWKS: want 1 key, got %d", len(s1.keys))
@@ -50,8 +50,8 @@ func TestSigningKeyByAlgorithmAndSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.key.alg != jose.RS256 {
-		t.Fatalf("signing alg after switch: want RS256, got %s", s2.key.alg)
+	if s2.signers[jose.RS256] == nil {
+		t.Fatal("no RS256 signer after switch")
 	}
 	if len(s2.keys) != 2 {
 		t.Fatalf("JWKS after switch: want both keys, got %d", len(s2.keys))
@@ -62,8 +62,8 @@ func TestSigningKeyByAlgorithmAndSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s3.key.alg != jose.ES256 || len(s3.keys) != 2 {
-		t.Fatalf("switch back: want ES256 with 2 keys, got %s with %d", s3.key.alg, len(s3.keys))
+	if s3.defaultAlg != jose.ES256 || len(s3.keys) != 2 {
+		t.Fatalf("switch back: want ES256 with 2 keys, got %s with %d", s3.defaultAlg, len(s3.keys))
 	}
 }
 
@@ -76,7 +76,7 @@ func TestMaintainSigningKeysRotatesAndRetires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := s.key.id
+	first := s.signers[jose.ES256].id
 	created := s.SigningKeyCreated()
 	const month = 30 * 24 * time.Hour
 
@@ -89,8 +89,8 @@ func TestMaintainSigningKeysRotatesAndRetires(t *testing.T) {
 	if err != nil || !rotated {
 		t.Fatalf("due key: rotated=%v err=%v", rotated, err)
 	}
-	if s.key.id == first || s.PublishedKeyCount() != 2 {
-		t.Fatalf("after rotation: signer %s (first %s), %d published", s.key.id, first, s.PublishedKeyCount())
+	if s.signers[jose.ES256].id == first || s.PublishedKeyCount() != 2 {
+		t.Fatalf("after rotation: signer %s (first %s), %d published", s.signers[jose.ES256].id, first, s.PublishedKeyCount())
 	}
 	// Within the grace period the previous key stays in the JWKS...
 	newCreated := s.SigningKeyCreated()
@@ -109,7 +109,7 @@ func TestMaintainSigningKeysRotatesAndRetires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.PublishedKeyCount() != 1 || s2.key.id != s.key.id {
+	if s2.PublishedKeyCount() != 1 || s2.signers[jose.ES256].id != s.signers[jose.ES256].id {
 		t.Fatal("retired keys must stay retired across restarts")
 	}
 }

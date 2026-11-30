@@ -4,15 +4,13 @@ BookStack signs in through its native **OpenID Connect** authentication
 method (`AUTH_METHOD=oidc`). Replace `sso.example.com` with your Kivraid
 `base_url` and `bookstack.example.com` with your BookStack URL throughout.
 
-> **Set Kivraid to RS256 first.** BookStack validates ID tokens **only**
+> **BookStack requires RS256.** BookStack validates ID tokens **only**
 > when signed with **RS256** ("Only RS256 is currently supported as a token
-> signing algorithm"), while Kivraid defaults to ES256. Configure your
-> Kivraid instance with `oidc.signing_algorithm: rs256` (or
-> `KIVRAID_OIDC_SIGNING_ALGORITHM=rs256`) — see
-> [configuration](../configuration.md#id-token-signing-algorithm). RS256 is
-> accepted by every other app too, so this switch is safe instance-wide;
-> just re-check any app where you pinned ES256. Without it, BookStack
-> rejects the token and sign-in fails.
+> signing algorithm"), while Kivraid defaults to ES256. Set **ID token
+> signing algorithm** to `RS256` on the BookStack application in Kivraid
+> (below); the other applications keep the instance algorithm. See
+> [configuration](../configuration.md#id-token-signing-algorithm). Without
+> it, BookStack rejects the token and sign-in fails.
 
 ## In Kivraid
 
@@ -22,7 +20,8 @@ Register an OpenID Connect application (see
 - **Redirect URI:** `https://bookstack.example.com/oidc/callback`
 - **Client type:** Confidential
 
-Copy the client ID and secret.
+Copy the client ID and secret. Then, on the application's page, set
+**ID token signing algorithm** to `RS256` and save.
 
 ## In BookStack
 
@@ -71,10 +70,10 @@ per role via the role's **External Authentication IDs** field in BookStack.
 
 ## Notes
 
-- **If you prefer to keep the instance on ES256**, put BookStack behind
-  Kivraid [forward auth](../forward-auth.md) instead of using OIDC.
-  BookStack has no built-in reverse-proxy header login, so forward auth
-  gates access at the proxy rather than logging users in directly.
+- **Signing algorithm:** the RS256 setting on the BookStack application is
+  all BookStack needs; the instance can stay on ES256. Switching the whole
+  instance with `oidc.signing_algorithm: rs256` also works, but changes the
+  algorithm of every application left on the instance default.
 - **Single logout:** set `OIDC_END_SESSION_ENDPOINT=true` so BookStack uses
   the RP-initiated logout endpoint advertised by discovery
   (`https://sso.example.com/end_session`) and ends the Kivraid session on

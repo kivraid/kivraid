@@ -117,10 +117,12 @@ out of Wazuh entirely, bind the allowed groups under the application's
   and host as the dashboard sees itself. If the dashboard runs under a
   `server.basePath`, that path is part of the callback and must be in the
   registered URI too.
-- Kivraid signs ID tokens with ES256. The security plugin fetches the
+- Kivraid signs ID tokens with ES256 by default (or the algorithm set on
+  the Wazuh application in Kivraid). The security plugin fetches the
   matching key from the JWKS endpoint advertised in the discovery
   document (Kivraid's `/keys`), so no signing algorithm needs to be
-  configured on the Wazuh side.
+  configured on the Wazuh side, and the application can stay on the
+  instance default.
 - Wazuh's own SSO documentation currently leads with SAML; the OpenID
   Connect keys shown here come from the underlying OpenSearch security
   plugin and the `opensearch_security.*` names are stable across recent

@@ -25,7 +25,10 @@ type adminSystemData struct {
 	Config  []systemRow
 	Request []systemRow
 	// Signing-key card.
-	SigningAlg    string
+	SigningAlg string
+	// OtherAlgs are the algorithms that also sign, for applications that
+	// chose one other than the instance default.
+	OtherAlgs     []string
 	PublishedKeys int
 	CanRotate     bool
 	KeyCreated    time.Time
@@ -150,6 +153,7 @@ func (s *Server) handleAdminSystem(w http.ResponseWriter, r *http.Request) {
 	data := adminSystemData{Config: config, Request: request, KeyRotated: r.URL.Query().Get("rotated") == "1"}
 	if s.oidcStore != nil {
 		data.SigningAlg = s.oidcStore.ActiveSigningAlgorithm()
+		data.OtherAlgs = s.oidcStore.SigningAlgorithmsInUse()[1:]
 		data.PublishedKeys = s.oidcStore.PublishedKeyCount()
 		data.CanRotate = true
 		data.KeyCreated = s.oidcStore.SigningKeyCreated()
@@ -177,7 +181,7 @@ func (s *Server) handleAdminSystemRotateKey(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.audit.Record(r.Context(), currentUser(r).Username, audit.ActionKeyRotate, "",
-		"alg="+s.oidcStore.ActiveSigningAlgorithm(), s.clientIP(r))
+		"alg="+strings.Join(s.oidcStore.SigningAlgorithmsInUse(), ","), s.clientIP(r))
 	s.log.Info("signing key rotated", "by", currentUser(r).Username)
 	http.Redirect(w, r, "/admin/settings/system?rotated=1", http.StatusSeeOther)
 }

@@ -165,20 +165,21 @@ type OidcSession struct {
 }
 
 type Provider struct {
-	ID                     string
-	ApplicationID          string
-	ClientID               string
-	ClientSecretHash       *string
-	RedirectUris           string
-	PostLogoutRedirectUris string
-	Public                 bool
-	AccessTokenTtlSeconds  int64
-	RefreshTokenTtlSeconds int64
-	IDTokenTtlSeconds      int64
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	ClientSecretEnc        []byte
-	BackchannelLogoutUri   string
+	ID                       string
+	ApplicationID            string
+	ClientID                 string
+	ClientSecretHash         *string
+	RedirectUris             string
+	PostLogoutRedirectUris   string
+	Public                   bool
+	AccessTokenTtlSeconds    int64
+	RefreshTokenTtlSeconds   int64
+	IDTokenTtlSeconds        int64
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+	ClientSecretEnc          []byte
+	BackchannelLogoutUri     string
+	IDTokenSignedResponseAlg string
 }
 
 type RefreshToken struct {

@@ -63,8 +63,14 @@ VALUES ($1, $2, $3, $4, $5, $6);
 SELECT * FROM signing_keys WHERE active = TRUE ORDER BY created_at DESC;
 
 -- name: RetireSigningKeysExcept :execrows
--- Unpublishes every active key but the signer.
-UPDATE signing_keys SET active = FALSE WHERE active = TRUE AND id != $1;
+-- Unpublishes every active key of one algorithm but its signer; keys of the
+-- other algorithm keep signing for the applications that use it.
+UPDATE signing_keys SET active = FALSE WHERE active = TRUE AND alg = $1 AND id != $2;
+
+-- name: ListClientSigningAlgorithms :many
+-- The ID token algorithms applications ask for, beyond the instance default.
+SELECT DISTINCT id_token_signed_response_alg FROM providers
+WHERE id_token_signed_response_alg != '';
 
 -- name: RecordOIDCSession :exec
 -- A repeat sign-in to the same application refreshes the timestamp, which
@@ -74,13 +80,13 @@ VALUES ($1, $2, $3, $4)
 ON CONFLICT (sid, client_id, user_id) DO UPDATE SET created_at = excluded.created_at;
 
 -- name: ListOIDCSessionsBySID :many
-SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri
+SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri, p.id_token_signed_response_alg
 FROM oidc_sessions s
 JOIN providers p ON p.client_id = s.client_id
 WHERE s.sid = $1;
 
 -- name: ListOIDCSessionsByUser :many
-SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri
+SELECT s.sid, s.client_id, s.user_id, p.backchannel_logout_uri, p.id_token_signed_response_alg
 FROM oidc_sessions s
 JOIN providers p ON p.client_id = s.client_id
 WHERE s.user_id = $1;

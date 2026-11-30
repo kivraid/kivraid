@@ -68,6 +68,13 @@ func (c client) IDTokenLifetime() time.Duration {
 	return time.Duration(c.p.IDTokenTtlSeconds) * time.Second
 }
 
+// IDTokenSignedResponseAlg is the application's id_token_signed_response_alg
+// ("ES256" or "RS256"), or "" when it uses the instance algorithm. The
+// storage reads it when the client is loaded (see clientalg.go).
+func (c client) IDTokenSignedResponseAlg() string {
+	return string(clientAlgorithm(c.p.IDTokenSignedResponseAlg))
+}
+
 func (c client) DevMode() bool            { return false }
 func (c client) ClockSkew() time.Duration { return 0 }
 

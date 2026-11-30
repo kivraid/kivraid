@@ -15,7 +15,7 @@ Configured directly in the app:
 - [Gitea](gitea.md) · [Forgejo](forgejo.md)
 - [GitLab](gitlab.md)
 - [Nextcloud](nextcloud.md)
-- [BookStack](bookstack.md) — requires the instance on RS256 (see below)
+- [BookStack](bookstack.md) — requires RS256 on its application (see below)
 - [Outline](outline.md)
 - [Opengist](opengist.md)
 - [Weblate](weblate.md)
@@ -81,18 +81,19 @@ need the **discovery URL** and auto-configure the rest.
 | Revocation | `https://sso.example.com/revoke` |
 | End session (RP logout) | `https://sso.example.com/end_session` |
 
-ID tokens are signed with **ES256**; PKCE (`S256`) is supported.
+ID tokens are signed with **ES256** by default (**RS256** per application
+or instance-wide, see below); PKCE (`S256`) is supported.
 
 > **Signing algorithm.** Kivraid signs ID tokens with **ES256** by
-> default, and can be switched to **RS256** instance-wide with
-> `oidc.signing_algorithm` (see
+> default. Each application can choose **RS256** (or ES256) on its page in
+> Kivraid with **ID token signing algorithm**, and the instance default can
+> be switched with `oidc.signing_algorithm` (see
 > [configuration](../configuration.md#id-token-signing-algorithm)). Most
 > clients read the algorithm from discovery or JWKS and just work. A few
-> pin it: some let you select ES256 (Immich, SonarQube — match your
-> instance or login fails signature verification), and BookStack accepts
-> **only** RS256, so run the instance on RS256 for it. RS256 is the
-> universally accepted baseline, so switching the whole instance to it is
-> always safe.
+> pin it: some let you select ES256 (Immich, SonarQube: make it match the
+> application's algorithm in Kivraid, or login fails signature
+> verification), and some accept **only** RS256 (BookStack, Rancher): set
+> RS256 on that application in Kivraid, and leave the others alone.
 
 ## Scopes
 

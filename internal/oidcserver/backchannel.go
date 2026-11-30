@@ -29,9 +29,11 @@ const (
 )
 
 // logoutTarget is one application session to end: the application, the
-// user it knows, and the Kivraid session it was opened from.
+// user it knows, and the Kivraid session it was opened from. alg is the
+// application's ID token signing algorithm ("" for the instance default),
+// which its logout tokens use too.
 type logoutTarget struct {
-	sid, clientID, userID, uri string
+	sid, clientID, userID, uri, alg string
 }
 
 // BackchannelLogout implements OpenID Connect Back-Channel Logout 1.0: it
@@ -80,7 +82,7 @@ func (b *BackchannelLogout) Session(ctx context.Context, sid string) {
 	}
 	targets := make([]logoutTarget, len(rows))
 	for i, r := range rows {
-		targets[i] = logoutTarget{r.Sid, r.ClientID, r.UserID, r.BackchannelLogoutUri}
+		targets[i] = logoutTarget{r.Sid, r.ClientID, r.UserID, r.BackchannelLogoutUri, r.IDTokenSignedResponseAlg}
 	}
 	if err := b.storage.store.DeleteOIDCSessionsBySID(ctx, sid); err != nil {
 		b.log.Warn("back-channel logout: forget session", "err", err)
@@ -98,7 +100,7 @@ func (b *BackchannelLogout) User(ctx context.Context, userID string) {
 	}
 	targets := make([]logoutTarget, len(rows))
 	for i, r := range rows {
-		targets[i] = logoutTarget{r.Sid, r.ClientID, r.UserID, r.BackchannelLogoutUri}
+		targets[i] = logoutTarget{r.Sid, r.ClientID, r.UserID, r.BackchannelLogoutUri, r.IDTokenSignedResponseAlg}
 	}
 	if err := b.storage.store.DeleteOIDCSessionsByUser(ctx, userID); err != nil {
 		b.log.Warn("back-channel logout: forget user sessions", "err", err)
@@ -126,7 +128,7 @@ func (b *BackchannelLogout) deliverAll(targets []logoutTarget) {
 }
 
 func (b *BackchannelLogout) deliver(ctx context.Context, t logoutTarget) error {
-	token, err := b.storage.signLogoutToken(t.clientID, t.userID, t.sid)
+	token, err := b.storage.signLogoutToken(ctx, t.clientID, t.userID, t.sid, t.alg)
 	if err != nil {
 		return err
 	}
@@ -148,12 +150,19 @@ func (b *BackchannelLogout) deliver(ctx context.Context, t logoutTarget) error {
 }
 
 // signLogoutToken builds a logout token for one application session,
-// signed with the current ID token key. The typ header follows the spec's
-// recommendation, so it cannot be mistaken for an ID token.
-func (s *Storage) signLogoutToken(clientID, userID, sid string) (string, error) {
-	s.keyMu.RLock()
-	key := s.key
-	s.keyMu.RUnlock()
+// signed with the key the application's ID tokens use (alg is its
+// id_token_signed_response_alg, "" for the instance default): relying
+// parties validate both with the same algorithm. The typ header follows the
+// spec's recommendation, so it cannot be mistaken for an ID token.
+func (s *Storage) signLogoutToken(ctx context.Context, clientID, userID, sid, alg string) (string, error) {
+	a := clientAlgorithm(alg)
+	if a == "" {
+		a = s.defaultAlg
+	}
+	key, err := s.signer(ctx, a)
+	if err != nil {
+		return "", err
+	}
 
 	claims := oidc.NewLogoutTokenClaims(s.issuer, userID, oidc.Audience{clientID},
 		time.Now().Add(logoutTokenTTL), uuid.NewString(), sid, 0)

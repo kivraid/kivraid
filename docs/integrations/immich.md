@@ -38,9 +38,12 @@ register the HTTPS forwarding endpoint instead.
 - **Storage Label Claim:** `preferred_username` (the default)
 - **ID Token Signed Response Algorithm:** `ES256`
 
-  Match your Kivraid instance's signing algorithm (ES256 by default;
-  RS256 if you switched it). Immich defaults this field to `RS256`, so on
-  a default ES256 instance you must change it, or verification fails.
+  Match the Immich application's signing algorithm in Kivraid (the
+  instance default, ES256 unless you changed it). Immich defaults this
+  field to `RS256`, so on a default ES256 instance you must change it, or
+  verification fails. Alternatively, leave Immich on `RS256` and set
+  **ID token signing algorithm** to `RS256` on the Immich application in
+  Kivraid.
 - **Button Text:** e.g. `Login with Kivraid`
 - **Auto Register:** on, to create Immich accounts on first login.
 
