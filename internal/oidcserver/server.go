@@ -55,8 +55,9 @@ func New(ctx context.Context, cfg config.Config, st *store.Store, log *slog.Logg
 		return nil, nil, err
 	}
 
+	accessTokenKey := secrets.DeriveKey(cfg.SecretKey, "access-token-crypto")
 	opConfig := &op.Config{
-		CryptoKey:                secrets.DeriveKey(cfg.SecretKey, "access-token-crypto"),
+		CryptoKey:                accessTokenKey,
 		CodeMethodS256:           true,
 		AuthMethodPost:           true,
 		GrantTypeRefreshToken:    true,
@@ -79,6 +80,13 @@ func New(ctx context.Context, cfg config.Config, st *store.Store, log *slog.Logg
 		op.WithLogger(log),
 		// Lets SigningKey pick the requesting application's algorithm.
 		op.WithHttpInterceptors(clientSlotInterceptor),
+		// AES-256-GCM only. op's default also decrypts with legacy AES-CFB,
+		// which is unauthenticated: any base64url value of the right length
+		// "decrypts" to garbage, so about one random refresh token in nine
+		// passed for an access token "id:subject" and /revoke with
+		// token_type_hint=access_token deleted nothing. Kivraid has only
+		// ever issued GCM access tokens.
+		op.WithCrypto(op.NewAES256GCMCrypto(accessTokenKey, "")),
 	}
 	if strings.HasPrefix(cfg.BaseURL, "http://") {
 		// Development / behind-TLS-proxy setups; the issuer check requires
