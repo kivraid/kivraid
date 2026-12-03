@@ -697,8 +697,8 @@ func (s *Server) handleOIDCResume(w http.ResponseWriter, r *http.Request) {
 // is open to every authenticated user; a restricted one only to members of
 // its groups — and to nobody once those groups are gone (fail closed).
 // oidcAccessAllowed reports whether userID may still use the OIDC client:
-// the account exists and is active, and the application's access policy
-// admits it. The token endpoint runs it on every refresh.
+// the account exists and is active, a directory account is still in its
+// directory, and the application's access policy admits it. The token endpoint runs it on every refresh.
 func (s *Server) oidcAccessAllowed(ctx context.Context, clientID, userID string) (bool, error) {
 	user, err := s.store.GetUserByID(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -709,6 +709,19 @@ func (s *Server) oidcAccessAllowed(ctx context.Context, clientID, userID string)
 	}
 	if !user.Active {
 		return false, nil
+	}
+	// A directory user removed from the directory (or whose username now
+	// belongs to another entry) can no longer sign in; their refresh
+	// tokens must not outlive that. The check fails open: an unreachable
+	// directory must not sign everyone out of their applications.
+	if user.Source == "ldap" && s.ldap != nil {
+		present, err := s.ldap.StillInDirectory(ctx, user)
+		if err != nil {
+			s.log.Warn("refresh: directory check failed, allowing", "user", user.Username, "err", err)
+		} else if !present {
+			s.log.Info("refresh refused: user no longer in their directory", "user", user.Username)
+			return false, nil
+		}
 	}
 	provider, err := s.store.GetProviderByClientID(ctx, clientID)
 	if errors.Is(err, sql.ErrNoRows) {

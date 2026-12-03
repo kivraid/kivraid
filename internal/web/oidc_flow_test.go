@@ -21,7 +21,9 @@ import (
 
 	"github.com/kivraid/kivraid/internal/config"
 	"github.com/kivraid/kivraid/internal/oidcserver"
+	"github.com/kivraid/kivraid/internal/secrets"
 	"github.com/kivraid/kivraid/internal/session"
+	"github.com/kivraid/kivraid/internal/sources/ldap"
 	"github.com/kivraid/kivraid/internal/sources/local"
 	"github.com/kivraid/kivraid/internal/store"
 	"github.com/kivraid/kivraid/internal/store/sqlcgen"
@@ -104,6 +106,7 @@ func startIssuerAlg(t *testing.T, public bool, instanceAlg string) (issuer strin
 		Config: cfg, Store: st, Sessions: session.NewManager(st.DB, st.Driver, false,
 			time.Duration(cfg.Session.Lifetime), time.Duration(cfg.Session.IdleTimeout)),
 		OIDC: provider, OIDCStore: storage, Log: log,
+		LDAP: ldap.NewManager(st, secrets.DeriveKey(cfg.SecretKey, "ldap-bind-passwords"), log),
 	})
 	if err != nil {
 		t.Fatal(err)

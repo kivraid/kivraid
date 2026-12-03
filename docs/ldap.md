@@ -67,6 +67,12 @@ subject, groups and administrator flag: the attempt is refused and logged,
 and a sync skips it. Delete or rename the old account to let the new entry
 in.
 
+Applications refreshing their tokens are checked against the directory:
+once a user is removed (or their username reassigned, or the directory
+disabled), their refresh tokens stop working. If the directory cannot be
+reached, the refresh goes ahead, so that an outage does not sign everyone
+out.
+
 ## Read-only mirror
 
 Directory-sourced users and groups appear under **Admin → Users** and
