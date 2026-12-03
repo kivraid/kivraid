@@ -108,6 +108,11 @@ func init() {
 		"Reactivate the account before impersonating it.":               "Réactivez le compte avant de vous connecter en tant que cet utilisateur.",
 		"Already impersonating":                                         "Déjà connecté en tant qu'un autre utilisateur",
 		"Return to your own account before impersonating another user.": "Revenez à votre propre compte avant de vous connecter en tant qu'un autre utilisateur.",
+		"Cannot impersonate an administrator":                           "Impossible de vous connecter en tant qu'un administrateur",
+		"Administrator accounts cannot be impersonated.":                "Vous ne pouvez pas vous connecter en tant qu'un compte administrateur.",
+		"Not available while impersonating":                             "Indisponible quand vous naviguez en tant qu'un autre utilisateur",
+
+		"Passwords, two-factor methods and passkeys can only be changed by the user themselves.": "Seul l'utilisateur lui-même peut modifier son mot de passe, sa double authentification et ses passkeys.",
 
 		// Home.
 		"Hello, %s":                            "Bonjour, %s",

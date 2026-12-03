@@ -228,7 +228,7 @@ func (s *Server) revokeOtherSessions(ctx context.Context, userID string) error {
 	currentToken := s.sessions.Token(ctx)
 	var sids []string
 	err := s.sessions.Iterate(ctx, func(sctx context.Context) error {
-		if s.sessions.GetString(sctx, session.KeyUserID) != userID {
+		if !s.sessionBelongsTo(sctx, userID) {
 			return nil
 		}
 		if token := s.sessions.Token(sctx); token != currentToken {
@@ -242,6 +242,14 @@ func (s *Server) revokeOtherSessions(ctx context.Context, userID string) error {
 	}
 	s.logoutSessionApps(ctx, sids...)
 	return nil
+}
+
+// sessionBelongsTo reports whether the session in sctx is userID's: signed
+// in as them, or theirs as an administrator impersonating someone else
+// (revoking an admin's sessions must end their impersonations too).
+func (s *Server) sessionBelongsTo(sctx context.Context, userID string) bool {
+	return s.sessions.GetString(sctx, session.KeyUserID) == userID ||
+		s.sessions.GetString(sctx, session.KeyImpersonator) == userID
 }
 
 // summarizeUA turns a User-Agent header into a short human label in lang.

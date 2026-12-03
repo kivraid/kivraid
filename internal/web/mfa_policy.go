@@ -167,6 +167,11 @@ func (s *Server) sessionLoginAt(ctx context.Context) time.Time {
 // every two-factor requirement. A user with none yet enrolls on trust, as
 // before.
 func (s *Server) factorChangeAllowed(ctx context.Context, user sqlcgen.User) (bool, error) {
+	// The login method belongs to the impersonating administrator, not to
+	// the user: it proves nothing about this account.
+	if s.sessions.GetString(ctx, session.KeyImpersonator) != "" {
+		return false, nil
+	}
 	if s.sessionHasSecondFactor(ctx) {
 		return true, nil
 	}

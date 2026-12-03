@@ -130,6 +130,21 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			s.serverError(w, r, err)
 			return
 		}
+		// An impersonation lives only as long as the administrator behind
+		// it: once their account is deleted, deactivated or no longer an
+		// administrator, the session is worthless too.
+		if adminID := s.sessions.GetString(r.Context(), session.KeyImpersonator); adminID != "" {
+			ok, err := s.impersonatorValid(r.Context(), adminID)
+			if err != nil {
+				s.serverError(w, r, err)
+				return
+			}
+			if !ok {
+				s.sessions.Destroy(r.Context())
+				redirectToLogin(w, r)
+				return
+			}
+		}
 		// An administrator-chosen password must be replaced before anything
 		// else (not while an admin is merely viewing as the user).
 		if user.MustChangePassword && r.URL.Path != passwordChangePath &&
@@ -154,6 +169,47 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
+
+// impersonatorValid reports whether adminID is still an active
+// administrator, and so may keep an impersonation going.
+func (s *Server) impersonatorValid(ctx context.Context, adminID string) (bool, error) {
+	admin, err := s.store.GetUserByID(ctx, adminID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !admin.Active {
+		return false, nil
+	}
+	if err := s.applyEffectiveAdmin(ctx, &admin); err != nil {
+		return false, err
+	}
+	return admin.IsAdmin, nil
+}
+
+// notWhileImpersonating refuses a credential change (password, two-factor
+// methods, passkeys) in an impersonated session: the administrator could
+// otherwise plant a way back into the account, recorded as the user's own
+// doing. It runs inside requireAuth.
+func (s *Server) notWhileImpersonating(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if impersonator(r) == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			http.Error(w, s.t(r, impersonationLockedMsg), http.StatusForbidden)
+			return
+		}
+		s.renderError(w, r, http.StatusForbidden, s.t(r, "Not available while impersonating"),
+			s.t(r, impersonationLockedMsg))
+	})
+}
+
+// impersonationLockedMsg explains why notWhileImpersonating refused.
+const impersonationLockedMsg = "Passwords, two-factor methods and passkeys can only be changed by the user themselves."
 
 // impersonator returns the display name of the admin impersonating the
 // current user, or "" when the session is not an impersonation.

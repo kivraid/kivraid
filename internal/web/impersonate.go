@@ -27,6 +27,18 @@ func (s *Server) handleAdminUserImpersonate(w http.ResponseWriter, r *http.Reque
 			s.t(r, "Reactivate the account before impersonating it."))
 		return
 	}
+	// An administrator cannot be impersonated: the session would carry
+	// their admin rights, and every admin action taken in it would be
+	// recorded under their name instead of the impersonator's.
+	if err := s.applyEffectiveAdmin(r.Context(), &target); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if target.IsAdmin {
+		s.renderError(w, r, http.StatusBadRequest, s.t(r, "Cannot impersonate an administrator"),
+			s.t(r, "Administrator accounts cannot be impersonated."))
+		return
+	}
 	// No nesting: an impersonation must be ended before starting another.
 	if s.sessions.GetString(r.Context(), session.KeyImpersonator) != "" {
 		s.renderError(w, r, http.StatusBadRequest, s.t(r, "Already impersonating"),

@@ -101,7 +101,7 @@
   <h2 class="page-title">{{t "Two-factor & passkeys"}}</h2>
   <p class="mt-1 text-sm text-muted">{{t "A second step at sign-in protects your account if your password leaks."}}</p>
 </div>
-{{if .Data.FactorsLocked}}<div class="alert-warning mb-4" role="status">{{t "To add or remove a two-factor method, sign out and sign in again with your passkey or authenticator code."}}</div>{{end}}
+{{if .Impersonating}}<div class="alert-warning mb-4" role="status">{{t "Passwords, two-factor methods and passkeys can only be changed by the user themselves."}}</div>{{else if .Data.FactorsLocked}}<div class="alert-warning mb-4" role="status">{{t "To add or remove a two-factor method, sign out and sign in again with your passkey or authenticator code."}}</div>{{end}}
 <div class="card space-y-4 p-6">
   <div>
     <h3 class="text-sm font-semibold">{{t "Two-factor authentication"}}</h3>

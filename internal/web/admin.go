@@ -25,7 +25,9 @@ import (
 
 func (s *Server) requireAdmin(next http.Handler) http.Handler {
 	return s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !currentUser(r).IsAdmin {
+		// An impersonated session never reaches the admin console, even
+		// if the user it views as became an administrator meanwhile.
+		if !currentUser(r).IsAdmin || impersonator(r) != "" {
 			s.renderError(w, r, http.StatusForbidden, s.t(r, "Administrator access required"),
 				s.t(r, "This page is reserved for administrators of this Kivraid instance."))
 			return

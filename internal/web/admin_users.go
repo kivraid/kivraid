@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/kivraid/kivraid/internal/audit"
-	"github.com/kivraid/kivraid/internal/session"
 	"github.com/kivraid/kivraid/internal/store/sqlcgen"
 )
 
@@ -589,7 +588,7 @@ func (s *Server) handleAdminUserSessionsRevoke(w http.ResponseWriter, r *http.Re
 // when an account is deactivated or deleted.
 func (s *Server) revokeUserAccess(ctx context.Context, userID string) {
 	if err := s.sessions.Iterate(ctx, func(sctx context.Context) error {
-		if s.sessions.GetString(sctx, session.KeyUserID) == userID {
+		if s.sessionBelongsTo(sctx, userID) {
 			return s.sessions.Store.Delete(s.sessions.Token(sctx))
 		}
 		return nil
