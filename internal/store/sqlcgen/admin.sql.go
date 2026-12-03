@@ -11,9 +11,14 @@ import (
 )
 
 const countActiveAdmins = `-- name: CountActiveAdmins :one
-SELECT COUNT(*) FROM users WHERE is_admin = TRUE AND active = TRUE
+SELECT COUNT(*) FROM users
+WHERE active = TRUE
+  AND (is_admin = TRUE
+    OR id IN (SELECT ug.user_id FROM user_groups ug JOIN groups g ON g.id = ug.group_id WHERE g.grants_admin))
 `
 
+// Active administrators, whether by the per-user flag or through a group
+// that grants the role.
 func (q *Queries) CountActiveAdmins(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countActiveAdmins)
 	var count int64

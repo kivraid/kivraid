@@ -147,6 +147,11 @@ func init() {
 		"Group not editable": "Groupe non modifiable",
 		"Only local groups can be edited here; directory and federated groups mirror their source.": "Seuls les groupes locaux peuvent être modifiés ici ; les groupes d'annuaire et fédérés reflètent leur source.",
 
+		// Last-administrator guard.
+		"Last administrator": "Dernier administrateur",
+
+		"This would leave no active administrator. Make someone else an administrator first.": "Il ne resterait plus aucun administrateur actif. Nommez d'abord quelqu'un d'autre administrateur.",
+
 		// Groups list.
 		"Group deleted.": "Groupe supprimé.",
 		"Local groups are managed here; directory and federated groups mirror their source and are read-only.": "Les groupes locaux sont gérés ici ; les groupes d'annuaire et fédérés reflètent leur source et sont en lecture seule.",

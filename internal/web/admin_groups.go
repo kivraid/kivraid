@@ -218,6 +218,11 @@ func (s *Server) handleAdminGroupUpdate(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if grants := r.PostFormValue("grants_admin") == "on"; grants != group.GrantsAdmin {
+		if !grants && !s.requireAdminRemains(w, r, func(q *sqlcgen.Queries) error {
+			return q.UpdateGroupGrantsAdmin(r.Context(), sqlcgen.UpdateGroupGrantsAdminParams{GrantsAdmin: false, ID: group.ID})
+		}) {
+			return
+		}
 		if err := s.store.UpdateGroupGrantsAdmin(r.Context(), sqlcgen.UpdateGroupGrantsAdminParams{
 			GrantsAdmin: grants, ID: group.ID,
 		}); err != nil {
@@ -272,9 +277,11 @@ func (s *Server) handleAdminGroupRemoveMember(w http.ResponseWriter, r *http.Req
 			s.t(r, "Members of a directory group are managed in the directory."))
 		return
 	}
-	if err := s.store.RemoveUserGroup(r.Context(), sqlcgen.RemoveUserGroupParams{
-		UserID: r.PostFormValue("user_id"), GroupID: group.ID,
-	}); err != nil {
+	member := sqlcgen.RemoveUserGroupParams{UserID: r.PostFormValue("user_id"), GroupID: group.ID}
+	if !s.requireAdminRemains(w, r, func(q *sqlcgen.Queries) error { return q.RemoveUserGroup(r.Context(), member) }) {
+		return
+	}
+	if err := s.store.RemoveUserGroup(r.Context(), member); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -285,6 +292,9 @@ func (s *Server) handleAdminGroupRemoveMember(w http.ResponseWriter, r *http.Req
 func (s *Server) handleAdminGroupDelete(w http.ResponseWriter, r *http.Request) {
 	group, ok := s.loadGroup(w, r)
 	if !ok {
+		return
+	}
+	if !s.requireAdminRemains(w, r, func(q *sqlcgen.Queries) error { return q.DeleteGroup(r.Context(), group.ID) }) {
 		return
 	}
 	if err := s.store.DeleteGroup(r.Context(), group.ID); err != nil {

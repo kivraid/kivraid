@@ -41,7 +41,12 @@ UPDATE users SET is_admin = $1, active = $2, updated_at = $3 WHERE id = $4;
 DELETE FROM users WHERE id = $1;
 
 -- name: CountActiveAdmins :one
-SELECT COUNT(*) FROM users WHERE is_admin = TRUE AND active = TRUE;
+-- Active administrators, whether by the per-user flag or through a group
+-- that grants the role.
+SELECT COUNT(*) FROM users
+WHERE active = TRUE
+  AND (is_admin = TRUE
+    OR id IN (SELECT ug.user_id FROM user_groups ug JOIN groups g ON g.id = ug.group_id WHERE g.grants_admin));
 
 -- name: CountActiveUsers :one
 SELECT COUNT(*) FROM users WHERE active = TRUE;

@@ -446,13 +446,17 @@ func (s *Server) handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		fail(s.t(r, "You cannot deactivate your own account or remove your own administrator role."))
 		return
 	}
-	if target.IsAdmin && target.Active && (!isAdmin || !active) {
-		admins, err := s.store.CountActiveAdmins(r.Context())
+	if !isAdmin || !active {
+		ok, err := s.adminRemains(r.Context(), func(q *sqlcgen.Queries) error {
+			return q.UpdateUserFlags(r.Context(), sqlcgen.UpdateUserFlagsParams{
+				IsAdmin: isAdmin, Active: active, UpdatedAt: time.Now().UTC(), ID: target.ID,
+			})
+		})
 		if err != nil {
 			s.serverError(w, r, err)
 			return
 		}
-		if admins <= 1 {
+		if !ok {
 			fail(s.t(r, "This is the last active administrator."))
 			return
 		}
@@ -562,6 +566,9 @@ func (s *Server) handleAdminUserDelete(w http.ResponseWriter, r *http.Request) {
 			s.t(r, "Sign in as another administrator to delete this account."))
 		return
 	}
+	if !s.requireAdminRemains(w, r, func(q *sqlcgen.Queries) error { return q.DeleteUser(r.Context(), target.ID) }) {
+		return
+	}
 	s.revokeUserAccess(r.Context(), target.ID)
 	if err := s.store.DeleteUser(r.Context(), target.ID); err != nil {
 		s.serverError(w, r, err)
@@ -581,6 +588,44 @@ func (s *Server) handleAdminUserSessionsRevoke(w http.ResponseWriter, r *http.Re
 	s.revokeUserAccess(r.Context(), target.ID)
 	s.audit.Record(r.Context(), currentUser(r).Username, audit.ActionSessionRevoke, target.Username, "admin revoked all sessions", s.clientIP(r))
 	http.Redirect(w, r, "/admin/users/"+target.ID+"?revoked=1", http.StatusSeeOther)
+}
+
+// adminRemains reports whether the instance would still have an active
+// administrator, by the per-user flag or through a group, after change. The
+// change is a dry run in a transaction that is always rolled back: every
+// action that can take the administrator role away checks it first, so
+// the instance cannot be left without anyone able to administer it.
+func (s *Server) adminRemains(ctx context.Context, change func(q *sqlcgen.Queries) error) (bool, error) {
+	tx, err := s.store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	q := s.store.Queries.WithTx(tx)
+	if err := change(q); err != nil {
+		return false, err
+	}
+	n, err := q.CountActiveAdmins(ctx)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// requireAdminRemains runs adminRemains for a handler, answering with an
+// error page when change would leave no administrator. It reports whether
+// the handler may go on.
+func (s *Server) requireAdminRemains(w http.ResponseWriter, r *http.Request, change func(q *sqlcgen.Queries) error) bool {
+	ok, err := s.adminRemains(r.Context(), change)
+	if err != nil {
+		s.serverError(w, r, err)
+		return false
+	}
+	if !ok {
+		s.renderError(w, r, http.StatusBadRequest, s.t(r, "Last administrator"),
+			s.t(r, "This would leave no active administrator. Make someone else an administrator first."))
+	}
+	return ok
 }
 
 // revokeUserAccess kills the user's sessions and OAuth tokens, and signs
@@ -668,6 +713,11 @@ func (s *Server) changeUserGroup(w http.ResponseWriter, r *http.Request, add boo
 		return
 	}
 	params := sqlcgen.AddUserGroupParams{UserID: target.ID, GroupID: group.ID}
+	if !add && !s.requireAdminRemains(w, r, func(q *sqlcgen.Queries) error {
+		return q.RemoveUserGroup(r.Context(), sqlcgen.RemoveUserGroupParams(params))
+	}) {
+		return
+	}
 	notice, detail := "group-added", "member added: "
 	if add {
 		err = s.store.AddUserGroup(r.Context(), params)
