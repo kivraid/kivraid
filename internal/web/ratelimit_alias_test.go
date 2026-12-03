@@ -52,3 +52,35 @@ func TestProfileTOTPChecksThrottled(t *testing.T) {
 		t.Error("repeated wrong codes on the two-factor page should be throttled")
 	}
 }
+
+// Someone guessing passwords exhausts the account's common budget, but a
+// browser that has already signed in as the user keeps a budget of its
+// own: the attacker cannot lock the user out of their own devices, while
+// new devices stay capped.
+func TestLoginThrottleSparesKnownDevices(t *testing.T) {
+	ts := newTestServer(t)
+	victim := newClient(t)
+	login(t, victim, ts.URL, "alice", "s3cret-pass")
+	logout(t, victim, ts.URL)
+
+	attacker := newClient(t)
+	attempt := func(c *http.Client, password string) int {
+		t.Helper()
+		csrf := identify(t, c, ts.URL, "alice", "")
+		resp := passwordStep(t, c, ts.URL, csrf, password)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for range 5 {
+		attempt(attacker, "wrong-password")
+	}
+	if code := attempt(attacker, "wrong-password"); code != http.StatusTooManyRequests {
+		t.Fatalf("attacker after 5 failures: want 429, got %d", code)
+	}
+	if code := attempt(victim, "s3cret-pass"); code != http.StatusSeeOther {
+		t.Errorf("the user's own browser during the attack: want 303, got %d", code)
+	}
+	if code := attempt(newClient(t), "s3cret-pass"); code != http.StatusTooManyRequests {
+		t.Errorf("a new device during the attack: want 429, got %d", code)
+	}
+}

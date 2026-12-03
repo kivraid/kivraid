@@ -134,7 +134,7 @@ func (s *Server) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 	}
 	// Same per-account budget as the sign-in steps: a stolen session must
 	// not be able to guess codes here without limit.
-	if s.userLimiter.Blocked(user.Username) {
+	if s.userLimiter.Blocked(s.accountLimitKey(r, user)) {
 		s.renderProfile(w, r, user, s.t(r, "Too many attempts. Please wait a minute and try again."), false)
 		return
 	}
@@ -153,7 +153,7 @@ func (s *Server) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !ok {
-		s.userLimiter.Allow(user.Username) // consume a failure token
+		s.userLimiter.Allow(s.accountLimitKey(r, user)) // consume a failure token
 		s.renderProfile(w, r, user, s.t(r, "Enter a current authenticator code to disable two-factor."), false)
 		return
 	}
@@ -173,7 +173,7 @@ func (s *Server) handleMFARegenerateRecovery(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, "/profile/security", http.StatusSeeOther)
 		return
 	}
-	if s.userLimiter.Blocked(user.Username) {
+	if s.userLimiter.Blocked(s.accountLimitKey(r, user)) {
 		s.renderProfile(w, r, user, s.t(r, "Too many attempts. Please wait a minute and try again."), false)
 		return
 	}
@@ -183,7 +183,7 @@ func (s *Server) handleMFARegenerateRecovery(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if !ok {
-		s.userLimiter.Allow(user.Username) // consume a failure token
+		s.userLimiter.Allow(s.accountLimitKey(r, user)) // consume a failure token
 		s.renderProfile(w, r, user, s.t(r, "Enter a current authenticator code to regenerate recovery codes."), false)
 		return
 	}

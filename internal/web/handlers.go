@@ -178,7 +178,7 @@ func (s *Server) handleLoginPasswordSubmit(w http.ResponseWriter, r *http.Reques
 	next := s.safeNext(s.sessions.GetString(r.Context(), session.KeyPendingNext), "/")
 	ip := s.clientIP(r)
 	loginKey := strings.ToLower(identifier)
-	limitKey := s.rateLimitKey(r.Context(), identifier)
+	limitKey := s.rateLimitKey(r, identifier)
 
 	fail := func(status int, msg string) {
 		w.WriteHeader(status)
@@ -239,18 +239,32 @@ func (s *Server) handleLoginPasswordSubmit(w http.ResponseWriter, r *http.Reques
 }
 
 // rateLimitKey is the per-account throttling key for a typed identifier:
-// the account's username when the identifier names one, by username or by
-// email, so that alternating "alice" and "alice@example.com" draws on one
-// budget; otherwise the identifier itself.
-func (s *Server) rateLimitKey(ctx context.Context, identifier string) string {
+// the account's key (see accountLimitKey) when the identifier names one, by
+// username or by email, so that alternating "alice" and "alice@example.com"
+// draws on one budget; otherwise the identifier itself.
+func (s *Server) rateLimitKey(r *http.Request, identifier string) string {
 	id := strings.ToLower(strings.TrimSpace(identifier))
-	if u, err := s.store.GetUserByUsername(ctx, id); err == nil {
-		return u.Username
+	if u, err := s.store.GetUserByUsername(r.Context(), id); err == nil {
+		return s.accountLimitKey(r, u)
 	}
-	if u, err := s.store.GetUserByEmail(ctx, id); err == nil {
-		return u.Username
+	if u, err := s.store.GetUserByEmail(r.Context(), id); err == nil {
+		return s.accountLimitKey(r, u)
 	}
 	return id
+}
+
+// accountLimitKey is the key of user's failure budget (password, then
+// second-factor checks) for this browser. A browser that has already
+// signed in as the user (its account cookie lists them) gets a budget of
+// its own: failures from anywhere else, such as someone guessing the
+// password just to exhaust the budget, then cannot lock the user out of
+// the devices they actually use. New devices share the account's common
+// budget, which still caps guessing.
+func (s *Server) accountLimitKey(r *http.Request, user sqlcgen.User) string {
+	if s.knownDevice(r, user.ID) {
+		return user.Username + "\x00known-device"
+	}
+	return user.Username
 }
 
 // completeLogin establishes a full authenticated session. A fresh token
@@ -325,7 +339,8 @@ func (s *Server) handleMFAChallengeSubmit(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ip := s.clientIP(r)
-	if s.userLimiter.Blocked(user.Username) {
+	limitKey := s.accountLimitKey(r, user)
+	if s.userLimiter.Blocked(limitKey) {
 		s.audit.Record(r.Context(), user.Username, audit.ActionLoginThrottled, "", "mfa", ip)
 		w.WriteHeader(http.StatusTooManyRequests)
 		s.render(w, r, "login_mfa.html", loginData{
@@ -350,7 +365,7 @@ func (s *Server) handleMFAChallengeSubmit(w http.ResponseWriter, r *http.Request
 		ok = used
 	}
 	if !ok {
-		s.userLimiter.Allow(user.Username)
+		s.userLimiter.Allow(limitKey)
 		s.audit.Record(r.Context(), user.Username, audit.ActionLoginFailed, "", "mfa", ip)
 		w.WriteHeader(http.StatusUnauthorized)
 		s.render(w, r, "login_mfa.html", loginData{
