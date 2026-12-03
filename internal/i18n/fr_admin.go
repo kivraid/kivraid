@@ -148,6 +148,11 @@ func init() {
 		"Discovery failed: %s":                      "La découverte a échoué : %s",
 		"Discovery succeeded.":                      "Découverte réussie.",
 
+		// Saved secrets, only reused with the server they were entered for.
+		"Enter the bind password again: the saved one is only used with the same URL and TLS settings.": "Saisissez à nouveau le mot de passe de liaison : celui enregistré n'est utilisé qu'avec la même URL et les mêmes réglages TLS.",
+		"Enter the client secret again: the saved one is only used with the same issuer.":               "Saisissez à nouveau le secret client : celui enregistré n'est utilisé qu'avec le même émetteur.",
+		"Enter the password again: the saved one is only used with the same host, port and encryption.": "Saisissez à nouveau le mot de passe : celui enregistré n'est utilisé qu'avec le même hôte, le même port et le même chiffrement.",
+
 		// Federation: routing.
 		"Send users to a provider based on what they type at sign-in. The entered identifier is matched most-specific first: exact identifier, then email domain, then the default.": "Envoyez les utilisateurs vers un fournisseur selon ce qu'ils saisissent à la connexion. L'identifiant saisi est comparé du plus précis au plus général : identifiant exact, puis domaine de l'e-mail, puis la valeur par défaut.",
 		"Routing updated.":     "Routage modifié.",

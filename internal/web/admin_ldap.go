@@ -246,6 +246,10 @@ func (s *Server) handleAdminLdapUpdate(w http.ResponseWriter, r *http.Request) {
 		fail(s.tErr(r, err))
 		return
 	}
+	if !form.keepsBindPassword(src) {
+		fail(s.t(r, ldapPasswordAgainMsg))
+		return
+	}
 	now := time.Now().UTC()
 	if err := s.store.UpdateLdapSource(r.Context(), sqlcgen.UpdateLdapSourceParams{
 		Name: form.Name, Url: form.URL, StartTls: form.StartTLS, SkipTlsVerify: form.SkipTLSVerify,
@@ -263,7 +267,10 @@ func (s *Server) handleAdminLdapUpdate(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	if form.BindPassword != "" {
+	if form.BindPassword != "" || form.dropsStoredPassword(src) {
+		// A new password replaces the stored one; an anonymous source moved
+		// to another server forgets it (an empty password, as on creation),
+		// so that it cannot be reused there once a bind DN is set again.
 		sealed, err := secrets.Seal(s.ldap.SealKey(), []byte(form.BindPassword))
 		if err != nil {
 			s.serverError(w, r, err)
@@ -304,6 +311,31 @@ func (s *Server) handleAdminLdapDelete(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("ldap source deleted", "source", src.Name, "by", currentUser(r).Username)
 	http.Redirect(w, r, "/admin/ldap?deleted=1", http.StatusSeeOther)
 }
+
+// dropsStoredPassword reports whether the form leaves the write-only
+// password field empty while moving the source to another server or a
+// weaker transport (a new URL, StartTLS or certificate verification turned
+// off). The stored bind password is only reused with the server and
+// transport it was entered for: whoever edits the form could otherwise
+// have it sent to a host of their choosing.
+func (f ldapForm) dropsStoredPassword(src sqlcgen.LdapSource) bool {
+	if f.BindPassword != "" || len(src.BindPasswordEnc) == 0 {
+		return false
+	}
+	return f.URL != src.Url ||
+		(src.StartTls && !f.StartTLS) ||
+		(f.SkipTLSVerify && !src.SkipTlsVerify)
+}
+
+// keepsBindPassword reports whether the form may go on: a bind DN needs
+// the password entered again when dropsStoredPassword; an anonymous
+// configuration needs none.
+func (f ldapForm) keepsBindPassword(src sqlcgen.LdapSource) bool {
+	return f.BindDN == "" || !f.dropsStoredPassword(src)
+}
+
+// ldapPasswordAgainMsg explains why keepsBindPassword refused.
+const ldapPasswordAgainMsg = "Enter the bind password again: the saved one is only used with the same URL and TLS settings."
 
 // draftSource builds an unsaved LdapSource from the submitted form so a
 // configuration can be tested before it exists in the database.
@@ -376,7 +408,16 @@ func (s *Server) handleAdminLdapTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := parseLdapForm(r)
-	draft, err := s.draftSource(form, src.BindPasswordEnc)
+	if !form.keepsBindPassword(src) {
+		s.renderLdapForm(w, r, adminLdapFormData{ID: src.ID, Form: form,
+			TestResult: &ldapTestResult{Message: s.t(r, ldapPasswordAgainMsg)}})
+		return
+	}
+	stored := src.BindPasswordEnc
+	if form.dropsStoredPassword(src) {
+		stored = nil
+	}
+	draft, err := s.draftSource(form, stored)
 	if err != nil {
 		s.serverError(w, r, err)
 		return

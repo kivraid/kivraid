@@ -60,15 +60,25 @@ func (s *Server) handleAdminSMTP(w http.ResponseWriter, r *http.Request) {
 	s.renderSMTP(w, r, "")
 }
 
+// errSMTPPasswordAgain refuses to reuse the stored SMTP password with a
+// server other than the one it was entered for.
+var errSMTPPasswordAgain = errors.New("smtp: password must be entered again")
+
+// smtpPasswordAgainMsg explains errSMTPPasswordAgain.
+const smtpPasswordAgainMsg = "Enter the password again: the saved one is only used with the same host, port and encryption."
+
 // smtpFormSettings reads the settings form over the stored settings. The
 // password field is write-only: a submitted value replaces the stored one,
 // an explicit "clear" removes it, and an empty field keeps it. passwordSet
-// reports whether the stored password changes.
+// reports whether the stored password changes. Keeping it while changing
+// the host, port or encryption returns errSMTPPasswordAgain: whoever edits
+// the form could otherwise have it sent to a server of their choosing.
 func (s *Server) smtpFormSettings(r *http.Request) (cfg sqlcgen.SmtpSetting, passwordSet bool, err error) {
 	cfg, err = s.store.GetSMTPSettings(r.Context())
 	if err != nil {
 		return cfg, false, err
 	}
+	stored := cfg
 	cfg.Enabled = r.PostFormValue("enabled") == "on"
 	cfg.Host = strings.TrimSpace(r.PostFormValue("host"))
 	cfg.Username = strings.TrimSpace(r.PostFormValue("username"))
@@ -92,21 +102,29 @@ func (s *Server) smtpFormSettings(r *http.Request) (cfg sqlcgen.SmtpSetting, pas
 		}
 		passwordSet = true
 	}
+	if !passwordSet && len(cfg.PasswordEnc) > 0 &&
+		(cfg.Host != stored.Host || cfg.Port != stored.Port || cfg.Encryption != stored.Encryption) {
+		return cfg, false, errSMTPPasswordAgain
+	}
 	return cfg, passwordSet, nil
 }
 
 func (s *Server) handleAdminSMTPSave(w http.ResponseWriter, r *http.Request) {
+	fail := func(msg string) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		s.renderSMTP(w, r, msg)
+	}
 	cfg, passwordSet, err := s.smtpFormSettings(r)
+	if errors.Is(err, errSMTPPasswordAgain) {
+		fail(s.t(r, smtpPasswordAgainMsg))
+		return
+	}
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	enabled, host, fromAddr := cfg.Enabled, cfg.Host, cfg.FromAddress
 
-	fail := func(msg string) {
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.renderSMTP(w, r, msg)
-	}
 	// Only demand a complete configuration when turning delivery on.
 	if enabled {
 		if host == "" {
@@ -147,7 +165,7 @@ func (s *Server) handleAdminSMTPSave(w http.ResponseWriter, r *http.Request) {
 // be verified before it is saved. Nothing is stored.
 func (s *Server) handleAdminSMTPTest(w http.ResponseWriter, r *http.Request) {
 	cfg, _, err := s.smtpFormSettings(r)
-	if err != nil {
+	if err != nil && !errors.Is(err, errSMTPPasswordAgain) {
 		s.serverError(w, r, err)
 		return
 	}
@@ -158,6 +176,10 @@ func (s *Server) handleAdminSMTPTest(w http.ResponseWriter, r *http.Request) {
 	fail := func(msg string) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		s.renderSMTPForm(w, r, cfg, to, msg, "")
+	}
+	if err != nil {
+		fail(s.t(r, smtpPasswordAgainMsg))
+		return
 	}
 	if to == "" {
 		fail(s.t(r, "Enter a recipient address for the test."))

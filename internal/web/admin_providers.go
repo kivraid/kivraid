@@ -218,6 +218,14 @@ func (s *Server) handleAdminProviderUpdate(w http.ResponseWriter, r *http.Reques
 		fail(s.tErr(r, err))
 		return
 	}
+	// The stored client secret is only reused with the issuer it was
+	// entered for: a new issuer would get it at its token endpoint on the
+	// next sign-in.
+	if form.ClientSecret == "" && len(p.ClientSecretEnc) > 0 &&
+		strings.TrimSuffix(form.Issuer, "/") != strings.TrimSuffix(p.Issuer, "/") {
+		fail(s.t(r, "Enter the client secret again: the saved one is only used with the same issuer."))
+		return
+	}
 	now := time.Now().UTC()
 	if err := s.store.UpdateUpstreamProvider(r.Context(), sqlcgen.UpdateUpstreamProviderParams{
 		Name: form.Name, Issuer: strings.TrimSuffix(form.Issuer, "/"), ClientID: form.ClientID,
