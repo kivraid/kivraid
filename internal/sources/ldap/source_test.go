@@ -62,14 +62,9 @@ func (d *fakeDirectory) set(username, uuid string, gone bool) {
 	d.uuids[username], d.gone[username] = uuid, gone
 }
 
-// startFakeDirectory runs an in-process LDAP server that mimics a small
-// OpenLDAP tree: a service account, two users and two groups.
-func startFakeDirectory(t *testing.T) string {
-	t.Helper()
-	return startFakeDirectoryWith(t, newFakeDirectory())
-}
-
-// startFakeDirectoryWith is startFakeDirectory with the user entries of dir.
+// startFakeDirectoryWith runs an in-process LDAP server that mimics a small
+// OpenLDAP tree: a service account, two users and two groups, with the user
+// entries of dir.
 func startFakeDirectoryWith(t *testing.T, dir *fakeDirectory) string {
 	t.Helper()
 
