@@ -32,6 +32,9 @@ DELETE FROM ldap_sources WHERE id = $1;
 -- name: UpdateUserLdapProfile :exec
 UPDATE users SET email = $1, name = $2, ldap_dn = $3, photo = $4, photo_mime = $5, updated_at = $6 WHERE id = $7;
 
+-- name: SetUserLdapUUID :exec
+UPDATE users SET ldap_uuid = $1 WHERE id = $2;
+
 -- name: GetGroupByName :one
 SELECT * FROM groups WHERE name = $1;
 

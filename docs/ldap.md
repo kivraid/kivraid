@@ -56,6 +56,17 @@ cannot change their own email attribute there. Directories configured
 before this setting existed keep trusting their addresses, as they did
 until then; review them.
 
+## Removed and reassigned entries
+
+Each directory account is bound to its entry's stable identifier
+(`entryUUID` on OpenLDAP and LLDAP, `objectGUID` on Active Directory,
+`nsUniqueId` on 389 Directory Server), recorded the first time the entry is
+seen. If a username is freed in the directory and given to someone else,
+the new entry cannot sign in as the old Kivraid account, which keeps its
+subject, groups and administrator flag: the attempt is refused and logged,
+and a sync skips it. Delete or rename the old account to let the new entry
+in.
+
 ## Read-only mirror
 
 Directory-sourced users and groups appear under **Admin → Users** and

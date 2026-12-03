@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,43 @@ import (
 // ErrBadCredentials mirrors local.ErrBadCredentials: every failure mode
 // collapses into one indistinguishable error.
 var ErrBadCredentials = errors.New("invalid username or password")
+
+// ErrEntryChanged refuses a directory entry whose stable identifier differs
+// from the one recorded for the Kivraid account of the same username: the
+// username was freed and given to someone else, who must not inherit the
+// previous holder's account.
+var ErrEntryChanged = errors.New("ldap: the directory entry is not the one this account belongs to")
+
+// stableIDAttrs are the operational attributes holding an entry's stable
+// identifier, which survives renames and is never reused: entryUUID
+// (RFC 4530: OpenLDAP, LLDAP), objectGUID (Active Directory), nsUniqueId
+// (389 Directory Server). Operational attributes are only returned when
+// asked for by name.
+var stableIDAttrs = []string{"entryUUID", "objectGUID", "nsUniqueId"}
+
+// stableID returns e's stable identifier, or "" when the directory exposes
+// none of stableIDAttrs.
+func stableID(e *goldap.Entry) string {
+	if v := e.GetAttributeValue("entryUUID"); v != "" {
+		return strings.ToLower(v)
+	}
+	if raw := e.GetRawAttributeValue("objectGUID"); len(raw) > 0 {
+		return "objectguid:" + hex.EncodeToString(raw)
+	}
+	if v := e.GetAttributeValue("nsUniqueId"); v != "" {
+		return "nsuniqueid:" + strings.ToLower(v)
+	}
+	return ""
+}
+
+// userAttrs lists the attributes read for a user entry.
+func userAttrs(src sqlcgen.LdapSource) []string {
+	attrs := []string{src.UsernameAttr, src.EmailAttr, src.NameAttr}
+	if src.PhotoAttr != "" {
+		attrs = append(attrs, src.PhotoAttr)
+	}
+	return append(attrs, stableIDAttrs...)
+}
 
 const dialTimeout = 5 * time.Second
 
@@ -78,7 +116,10 @@ func (m *Manager) Authenticate(ctx context.Context, username, password string) (
 const maxPhotoSize = 1 << 20
 
 type Entry struct {
-	DN       string
+	DN string
+	// UUID is the entry's stable identifier (see stableIDAttrs), "" when
+	// the directory exposes none.
+	UUID     string
 	Username string
 	Email    string
 	Name     string
@@ -268,10 +309,7 @@ func (m *Manager) SyncAll(ctx context.Context, src sqlcgen.LdapSource) (SyncResu
 	defer conn.Close()
 
 	filter := strings.ReplaceAll(src.UserFilter, "{username}", "*")
-	attrs := []string{src.UsernameAttr, src.EmailAttr, src.NameAttr}
-	if src.PhotoAttr != "" {
-		attrs = append(attrs, src.PhotoAttr)
-	}
+	attrs := userAttrs(src)
 	// Paged search (RFC 2696) so directories larger than the server's size
 	// limit are fully enumerated. Falls back to a plain search for the rare
 	// server that does not support the paging control.
@@ -291,6 +329,7 @@ func (m *Manager) SyncAll(ctx context.Context, src sqlcgen.LdapSource) (SyncResu
 	for _, e := range found.Entries {
 		entry := &Entry{
 			DN:       e.DN,
+			UUID:     stableID(e),
 			Username: strings.ToLower(e.GetAttributeValue(src.UsernameAttr)),
 			Email:    strings.ToLower(e.GetAttributeValue(src.EmailAttr)),
 			Name:     e.GetAttributeValue(src.NameAttr),
@@ -345,6 +384,46 @@ func (m *Manager) SyncAll(ctx context.Context, src sqlcgen.LdapSource) (SyncResu
 	return res, nil
 }
 
+// StillInDirectory reports whether a directory user's entry still exists
+// in their directory, as the same entry (stable identifier) and with the
+// directory enabled. It answers true for other users. An error means the
+// directory could not tell (unreachable, misconfigured): callers decide
+// whether to fail open.
+func (m *Manager) StillInDirectory(ctx context.Context, user sqlcgen.User) (bool, error) {
+	if user.Source != "ldap" {
+		return true, nil
+	}
+	if user.LdapSourceID == nil {
+		return false, nil
+	}
+	src, err := m.store.GetLdapSource(ctx, *user.LdapSourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !src.Enabled {
+		return false, nil
+	}
+	conn, err := m.Connect(src)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	entry, err := m.findUser(conn, src, user.Username)
+	if errors.Is(err, ErrBadCredentials) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if entry.UUID != "" && user.LdapUuid != nil && *user.LdapUuid != entry.UUID {
+		return false, nil
+	}
+	return true, nil
+}
+
 // FindUser searches the directory for username; exported for the admin
 // "test connection" action.
 func (m *Manager) FindUser(src sqlcgen.LdapSource, username string) (*Entry, error) {
@@ -363,10 +442,7 @@ func (m *Manager) FindUser(src sqlcgen.LdapSource, username string) (*Entry, err
 
 func (m *Manager) findUser(conn *goldap.Conn, src sqlcgen.LdapSource, username string) (*Entry, error) {
 	filter := strings.ReplaceAll(src.UserFilter, "{username}", goldap.EscapeFilter(username))
-	attrs := []string{src.UsernameAttr, src.EmailAttr, src.NameAttr}
-	if src.PhotoAttr != "" {
-		attrs = append(attrs, src.PhotoAttr)
-	}
+	attrs := userAttrs(src)
 	res, err := conn.Search(goldap.NewSearchRequest(
 		src.BaseDn, goldap.ScopeWholeSubtree, goldap.NeverDerefAliases,
 		2, int(dialTimeout/time.Second), false,
@@ -386,6 +462,7 @@ func (m *Manager) findUser(conn *goldap.Conn, src sqlcgen.LdapSource, username s
 	e := res.Entries[0]
 	entry := &Entry{
 		DN:       e.DN,
+		UUID:     stableID(e),
 		Username: strings.ToLower(e.GetAttributeValue(src.UsernameAttr)),
 		Email:    strings.ToLower(e.GetAttributeValue(src.EmailAttr)),
 		Name:     e.GetAttributeValue(src.NameAttr),
@@ -499,6 +576,12 @@ func (m *Manager) upsertShadowUser(ctx context.Context, src sqlcgen.LdapSource, 
 		if !user.Active {
 			return sqlcgen.User{}, ErrBadCredentials
 		}
+		if entry.UUID != "" && user.LdapUuid != nil && *user.LdapUuid != entry.UUID {
+			m.log.Warn("ldap login denied: the directory entry differs from the one this account was created for "+
+				"(username given to someone else?); delete or rename the Kivraid account to let the new entry sign in",
+				"username", entry.Username, "source", src.Name, "dn", entry.DN)
+			return sqlcgen.User{}, ErrEntryChanged
+		}
 		if err := m.store.UpdateUserLdapProfile(ctx, sqlcgen.UpdateUserLdapProfileParams{
 			Email: entry.Email, Name: entry.Name, LdapDn: &entry.DN,
 			Photo: entry.Photo, PhotoMime: photoMime,
@@ -508,6 +591,15 @@ func (m *Manager) upsertShadowUser(ctx context.Context, src sqlcgen.LdapSource, 
 		}
 		user.Email, user.Name, user.LdapDn = entry.Email, entry.Name, &entry.DN
 		user.Photo, user.PhotoMime = entry.Photo, photoMime
+	}
+
+	// Bind the account to its entry on first sight (accounts created
+	// before identifiers were recorded included).
+	if entry.UUID != "" && user.LdapUuid == nil {
+		if err := m.store.SetUserLdapUUID(ctx, sqlcgen.SetUserLdapUUIDParams{LdapUuid: &entry.UUID, ID: user.ID}); err != nil {
+			return sqlcgen.User{}, err
+		}
+		user.LdapUuid = &entry.UUID
 	}
 
 	if err := m.syncGroups(ctx, src, user.ID, entry.Groups); err != nil {

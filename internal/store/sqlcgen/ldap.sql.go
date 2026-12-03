@@ -322,6 +322,20 @@ func (q *Queries) ListLdapSources(ctx context.Context) ([]LdapSource, error) {
 	return items, nil
 }
 
+const setUserLdapUUID = `-- name: SetUserLdapUUID :exec
+UPDATE users SET ldap_uuid = $1 WHERE id = $2
+`
+
+type SetUserLdapUUIDParams struct {
+	LdapUuid *string
+	ID       string
+}
+
+func (q *Queries) SetUserLdapUUID(ctx context.Context, arg SetUserLdapUUIDParams) error {
+	_, err := q.db.ExecContext(ctx, setUserLdapUUID, arg.LdapUuid, arg.ID)
+	return err
+}
+
 const updateLdapSource = `-- name: UpdateLdapSource :exec
 UPDATE ldap_sources
 SET name = $1, url = $2, start_tls = $3, skip_tls_verify = $4, bind_dn = $5, base_dn = $6,

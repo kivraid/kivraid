@@ -268,6 +268,7 @@ type User struct {
 	ExternalID         *string
 	MustChangePassword bool
 	Locale             string
+	LdapUuid           *string
 }
 
 type UserGroup struct {

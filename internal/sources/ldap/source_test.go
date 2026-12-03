@@ -34,9 +34,43 @@ const (
 	testAlicePhoto = "\xff\xd8\xff\xe0fake-jpeg-data"
 )
 
+// fakeDirectory is the mutable part of the fake directory: each user's
+// entryUUID, and the users removed from it.
+type fakeDirectory struct {
+	mu    sync.Mutex
+	uuids map[string]string
+	gone  map[string]bool
+}
+
+func newFakeDirectory() *fakeDirectory {
+	return &fakeDirectory{
+		uuids: map[string]string{"alice": "uuid-alice-1", "bob": "uuid-bob-1"},
+		gone:  map[string]bool{},
+	}
+}
+
+// entry returns username's entryUUID, or false when the user was removed.
+func (d *fakeDirectory) entry(username string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.uuids[username], !d.gone[username]
+}
+
+func (d *fakeDirectory) set(username, uuid string, gone bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.uuids[username], d.gone[username] = uuid, gone
+}
+
 // startFakeDirectory runs an in-process LDAP server that mimics a small
 // OpenLDAP tree: a service account, two users and two groups.
 func startFakeDirectory(t *testing.T) string {
+	t.Helper()
+	return startFakeDirectoryWith(t, newFakeDirectory())
+}
+
+// startFakeDirectoryWith is startFakeDirectory with the user entries of dir.
+func startFakeDirectoryWith(t *testing.T, dir *fakeDirectory) string {
 	t.Helper()
 
 	// Reserve a free port; gldap needs an explicit address.
@@ -109,6 +143,11 @@ func startFakeDirectory(t *testing.T) string {
 			},
 		}
 		for username, attrs := range users {
+			uuid, present := dir.entry(username)
+			if !present {
+				continue
+			}
+			attrs["entryUUID"] = []string{uuid}
 			// Exact lookup (login/test) or wildcard enumeration (SyncAll).
 			if m.Filter == fmt.Sprintf("(&(objectClass=person)(uid=%s))", username) ||
 				m.Filter == "(&(objectClass=person)(uid=*))" {
@@ -157,8 +196,14 @@ func startFakeDirectory(t *testing.T) string {
 
 func newTestManager(t *testing.T) (*Manager, *store.Store) {
 	t.Helper()
+	return newTestManagerWith(t, newFakeDirectory())
+}
+
+// newTestManagerWith is newTestManager against the user entries of dir.
+func newTestManagerWith(t *testing.T, dir *fakeDirectory) (*Manager, *store.Store) {
+	t.Helper()
 	ctx := context.Background()
-	addr := startFakeDirectory(t)
+	addr := startFakeDirectoryWith(t, dir)
 
 	st := storetest.Open(t)
 
