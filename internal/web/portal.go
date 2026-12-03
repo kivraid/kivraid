@@ -251,6 +251,14 @@ func (s *Server) revokeOtherSessions(ctx context.Context, userID string) error {
 		return err
 	}
 	s.logoutSessionApps(ctx, sids...)
+	// Application-host sessions can outlive the Kivraid session they came
+	// from (one that idled out is gone from the walk above): end every one
+	// of the user's but this browser's.
+	if err := s.store.DeleteOtherForwardAuthSessionsByUser(ctx, sqlcgen.DeleteOtherForwardAuthSessionsByUserParams{
+		UserID: userID, Sid: s.sessionSID(ctx),
+	}); err != nil {
+		return err
+	}
 	return nil
 }
 

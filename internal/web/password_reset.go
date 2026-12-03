@@ -220,6 +220,17 @@ func (s *Server) handlePasswordChangeRequired(w http.ResponseWriter, r *http.Req
 		s.serverError(w, r, err)
 		return
 	}
+	// Like any password change: whoever else signed in with the password
+	// the administrator chose loses their session and tokens; this browser
+	// stays signed in, on a fresh session token.
+	if err := s.sessions.RenewToken(r.Context()); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if err := s.revokeOtherSessions(r.Context(), user.ID); err != nil {
+		s.log.Warn("revoke other sessions", "user", user.Username, "err", err)
+	}
+	s.revokeOAuthTokens(r.Context(), user.ID)
 	s.audit.Record(r.Context(), user.Username, audit.ActionPasswordChange, "", "required at sign-in", s.clientIP(r))
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

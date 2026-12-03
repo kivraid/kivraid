@@ -19,6 +19,9 @@ DELETE FROM forward_auth_sessions WHERE sid = $1;
 -- name: DeleteForwardAuthSessionsByUser :exec
 DELETE FROM forward_auth_sessions WHERE user_id = $1;
 
+-- name: DeleteOtherForwardAuthSessionsByUser :exec
+DELETE FROM forward_auth_sessions WHERE user_id = $1 AND sid <> $2;
+
 -- name: DeleteExpiredForwardAuthCodes :exec
 DELETE FROM forward_auth_codes WHERE expires_at < $1;
 

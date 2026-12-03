@@ -130,6 +130,20 @@ func (q *Queries) DeleteForwardAuthSessionsByUser(ctx context.Context, userID st
 	return err
 }
 
+const deleteOtherForwardAuthSessionsByUser = `-- name: DeleteOtherForwardAuthSessionsByUser :exec
+DELETE FROM forward_auth_sessions WHERE user_id = $1 AND sid <> $2
+`
+
+type DeleteOtherForwardAuthSessionsByUserParams struct {
+	UserID string
+	Sid    string
+}
+
+func (q *Queries) DeleteOtherForwardAuthSessionsByUser(ctx context.Context, arg DeleteOtherForwardAuthSessionsByUserParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOtherForwardAuthSessionsByUser, arg.UserID, arg.Sid)
+	return err
+}
+
 const getForwardAuthSession = `-- name: GetForwardAuthSession :one
 SELECT token_hash, user_id, sid, host, login_method, impersonator, expires_at, created_at FROM forward_auth_sessions WHERE token_hash = $1
 `
