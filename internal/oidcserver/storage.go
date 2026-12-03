@@ -800,6 +800,27 @@ func (s *Storage) AuthorizeClientIDSecret(ctx context.Context, clientID, clientS
 	return nil
 }
 
+// emailVerified is the email_verified claim for user: their own
+// verification state, or for a directory user whether their directory's
+// addresses are trusted (users who can edit their own mail attribute could
+// otherwise claim someone else's address).
+func (s *Storage) emailVerified(ctx context.Context, user sqlcgen.User) (bool, error) {
+	if user.EmailVerified {
+		return true, nil
+	}
+	if user.Source != "ldap" || user.LdapSourceID == nil {
+		return false, nil
+	}
+	src, err := s.store.GetLdapSource(ctx, *user.LdapSourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return src.TrustEmail, nil
+}
+
 func (s *Storage) setUserinfo(ctx context.Context, ui *oidc.UserInfo, userID string, scopes []string) error {
 	user, err := s.store.GetUserByID(ctx, userID)
 	if err != nil {
@@ -821,9 +842,11 @@ func (s *Storage) setUserinfo(ctx context.Context, ui *oidc.UserInfo, userID str
 			}
 		case oidc.ScopeEmail:
 			ui.Email = user.Email
-			// Directory addresses are trusted as-is; local addresses carry
-			// their verification state.
-			ui.EmailVerified = oidc.Bool(user.EmailVerified || user.Source == "ldap")
+			verified, err := s.emailVerified(ctx, user)
+			if err != nil {
+				return err
+			}
+			ui.EmailVerified = oidc.Bool(verified)
 		case ScopeGroups:
 			groups, err := s.store.ListUserGroups(ctx, user.ID)
 			if err != nil {

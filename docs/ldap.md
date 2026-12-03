@@ -38,6 +38,24 @@ in that case, because it uses the RFC 3062 Password Modify operation on the
 **user's own** authenticated connection — the directory's ACLs decide
 whether the change is allowed.
 
+The saved bind password is only reused with the URL and TLS settings it was
+entered for: pointing a directory at another server, or turning StartTLS or
+certificate verification off, asks for it again.
+
+## Email addresses
+
+By default, applications receive `email_verified: false` for directory
+users: whether the address can be trusted depends on who may write the
+`mail` attribute. Many directories let users edit their own entry
+(OpenLDAP's common `by self write` ACL, LLDAP's user settings), and a user
+who sets someone else's address could then take over that person's account
+in an application that links accounts by verified email.
+
+Tick **Treat email addresses as verified** on a directory only when users
+cannot change their own email attribute there. Directories configured
+before this setting existed keep trusting their addresses, as they did
+until then; review them.
+
 ## Read-only mirror
 
 Directory-sourced users and groups appear under **Admin → Users** and

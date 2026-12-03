@@ -148,6 +148,11 @@ func init() {
 		"Discovery failed: %s":                      "La découverte a échoué : %s",
 		"Discovery succeeded.":                      "Découverte réussie.",
 
+		// Directory email addresses.
+		"Treat email addresses as verified": "Considérer les adresses e-mail comme vérifiées",
+
+		"Applications receive email_verified=true for this directory's users and may link accounts by address. Only tick it if users cannot change their own email attribute in the directory: otherwise one could claim a colleague's address.": "Les applications reçoivent email_verified=true pour les utilisateurs de cet annuaire et peuvent associer des comptes par adresse. Ne cochez que si les utilisateurs ne peuvent pas modifier eux-mêmes leur attribut e-mail dans l'annuaire : sinon, l'un d'eux pourrait revendiquer l'adresse d'un collègue.",
+
 		// Saved secrets, only reused with the server they were entered for.
 		"Enter the bind password again: the saved one is only used with the same URL and TLS settings.": "Saisissez à nouveau le mot de passe de liaison : celui enregistré n'est utilisé qu'avec la même URL et les mêmes réglages TLS.",
 		"Enter the client secret again: the saved one is only used with the same issuer.":               "Saisissez à nouveau le secret client : celui enregistré n'est utilisé qu'avec le même émetteur.",

@@ -127,6 +127,12 @@
       </div>
     </div>
     <p class="text-xs text-muted">{{t "Leave the photo attribute empty to disable photo sync."}}</p>
+    <div>
+      <label class="flex cursor-pointer items-center gap-2 text-sm">
+        <input type="checkbox" name="trust_email" class="accent-accent" {{if .Data.Form.TrustEmail}}checked{{end}}> {{t "Treat email addresses as verified"}}
+      </label>
+      <p class="mt-1.5 text-xs text-muted">{{t "Applications receive email_verified=true for this directory's users and may link accounts by address. Only tick it if users cannot change their own email attribute in the directory: otherwise one could claim a colleague's address."}}</p>
+    </div>
 
     <h2 class="border-t border-line pt-5 text-sm font-semibold">{{t "Groups"}}</h2>
     <div>

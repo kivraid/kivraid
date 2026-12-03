@@ -141,6 +141,7 @@ type LdapSource struct {
 	PasswordWriteback bool
 	PhotoAttr         string
 	PasswordReset     bool
+	TrustEmail        bool
 }
 
 type LoginRoute struct {

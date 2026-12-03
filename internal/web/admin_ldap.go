@@ -34,6 +34,10 @@ type ldapForm struct {
 	Writeback     bool
 	Reset         bool
 	Enabled       bool
+	// TrustEmail makes the directory's addresses count as verified (the
+	// email_verified claim). Off unless users cannot edit their own mail
+	// attribute.
+	TrustEmail bool
 }
 
 type ldapTestResult struct {
@@ -67,6 +71,7 @@ func formFromSource(src sqlcgen.LdapSource) ldapForm {
 		PhotoAttr:   src.PhotoAttr,
 		GroupFilter: src.GroupFilter, GroupNameAttr: src.GroupNameAttr,
 		Writeback: src.PasswordWriteback, Reset: src.PasswordReset, Enabled: src.Enabled,
+		TrustEmail: src.TrustEmail,
 	}
 }
 
@@ -89,6 +94,7 @@ func parseLdapForm(r *http.Request) ldapForm {
 		GroupNameAttr: str("group_name_attr"),
 		Writeback:     r.PostFormValue("password_writeback") == "on",
 		Reset:         r.PostFormValue("password_reset") == "on",
+		TrustEmail:    r.PostFormValue("trust_email") == "on",
 		Enabled:       r.PostFormValue("enabled") == "on",
 	}
 	if f.UsernameAttr == "" {
@@ -188,7 +194,7 @@ func (s *Server) handleAdminLdapCreate(w http.ResponseWriter, r *http.Request) {
 		UserFilter: form.UserFilter, UsernameAttr: form.UsernameAttr,
 		EmailAttr: form.EmailAttr, NameAttr: form.NameAttr, PhotoAttr: form.PhotoAttr,
 		GroupFilter: form.GroupFilter, GroupNameAttr: form.GroupNameAttr,
-		PasswordWriteback: form.Writeback, PasswordReset: form.Reset,
+		PasswordWriteback: form.Writeback, PasswordReset: form.Reset, TrustEmail: form.TrustEmail,
 		Enabled: form.Enabled, Position: 0, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
@@ -257,7 +263,7 @@ func (s *Server) handleAdminLdapUpdate(w http.ResponseWriter, r *http.Request) {
 		UsernameAttr: form.UsernameAttr, EmailAttr: form.EmailAttr, NameAttr: form.NameAttr,
 		PhotoAttr:   form.PhotoAttr,
 		GroupFilter: form.GroupFilter, GroupNameAttr: form.GroupNameAttr,
-		PasswordWriteback: form.Writeback, PasswordReset: form.Reset,
+		PasswordWriteback: form.Writeback, PasswordReset: form.Reset, TrustEmail: form.TrustEmail,
 		Enabled: form.Enabled, UpdatedAt: now, ID: src.ID,
 	}); err != nil {
 		if isUniqueViolation(err) {

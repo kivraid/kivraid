@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/url"
@@ -68,5 +69,42 @@ func TestLdapTestPreservesBindPassword(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(body), `value="`+pw+`"`) {
 		t.Fatal("bind password was not preserved in the re-rendered form")
+	}
+}
+
+// The "treat email addresses as verified" setting round-trips through the
+// directory form, and is off unless ticked.
+func TestLdapTrustEmailSetting(t *testing.T) {
+	ts, st, c, csrf := adminClient(t)
+	form := func(trust bool) url.Values {
+		f := url.Values{
+			"_csrf": {csrf}, "name": {"Directory"}, "url": {"ldap://127.0.0.1:1"},
+			"base_dn": {"dc=example,dc=com"}, "user_filter": {"(uid={username})"},
+		}
+		if trust {
+			f.Set("trust_email", "on")
+		}
+		return f
+	}
+	trusted := func() bool {
+		t.Helper()
+		sources, err := st.ListLdapSources(context.Background())
+		if err != nil || len(sources) != 1 {
+			t.Fatalf("sources: %v, %v", sources, err)
+		}
+		return sources[0].TrustEmail
+	}
+	if code, _ := postStatus(t, c, ts.URL+"/admin/ldap", form(false)); code != http.StatusSeeOther {
+		t.Fatalf("create: want 303, got %d", code)
+	}
+	if trusted() {
+		t.Error("a new directory must not trust its email addresses unless asked to")
+	}
+	sources, _ := st.ListLdapSources(context.Background())
+	if code, _ := postStatus(t, c, ts.URL+"/admin/ldap/"+sources[0].ID, form(true)); code != http.StatusSeeOther {
+		t.Fatalf("update: want 303, got %d", code)
+	}
+	if !trusted() {
+		t.Error("ticking the setting should trust the directory's addresses")
 	}
 }
