@@ -70,6 +70,14 @@ func (s *Server) handleProfilePassword(w http.ResponseWriter, r *http.Request) {
 		fail(s.t(r, "Password changes are not available for this account."))
 		return
 	}
+	// Same per-account budget as sign-in: a stolen session must not be
+	// able to guess the current password here without limit.
+	limitKey := s.accountLimitKey(r, user)
+	if s.userLimiter.Blocked(limitKey) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		s.renderProfile(w, r, user, s.t(r, "Too many attempts. Please wait a minute and try again."), false)
+		return
+	}
 	if msg := s.passwordProblem(r, newPW); msg != "" {
 		fail(msg)
 		return
@@ -92,6 +100,8 @@ func (s *Server) handleProfilePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, local.ErrBadCredentials) || errors.Is(err, ldap.ErrBadCredentials):
+		s.userLimiter.Allow(limitKey) // consume a failure token
+		s.audit.Record(r.Context(), user.Username, audit.ActionLoginFailed, "", "password change", s.clientIP(r))
 		fail(s.t(r, "The current password is incorrect."))
 		return
 	case errors.Is(err, ldap.ErrWritebackDisabled):

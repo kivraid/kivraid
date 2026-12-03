@@ -53,3 +53,20 @@ func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 		t.Errorf("refresh tokens left: %d (err %v)", n, err)
 	}
 }
+
+// Guessing the current password on the profile page is throttled like
+// sign-in.
+func TestProfilePasswordChecksThrottled(t *testing.T) {
+	ts := newTestServer(t)
+	c := newClient(t)
+	login(t, c, ts.URL, "alice", "s3cret-pass")
+	csrf := fetchCSRFFromPage(t, c, ts.URL+"/profile")
+	for i := range 5 {
+		if code, _ := changePassword(t, c, ts.URL, csrf, "wrong-guess", "new-pass-123"); code != http.StatusUnprocessableEntity {
+			t.Fatalf("guess %d: want 422, got %d", i+1, code)
+		}
+	}
+	if code, _ := changePassword(t, c, ts.URL, csrf, "s3cret-pass", "new-pass-123"); code != http.StatusTooManyRequests {
+		t.Errorf("after 5 wrong guesses: want 429, got %d", code)
+	}
+}
