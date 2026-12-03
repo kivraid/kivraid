@@ -173,3 +173,39 @@ func TestMFAAdminReset(t *testing.T) {
 		t.Fatalf("after reset password login: want 303 to /, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
+
+// A correct password allows a bounded number of wrong codes: after that the
+// pending step ends and the password must be entered again, so guessing
+// codes cannot go on for the whole session lifetime.
+func TestPendingMFAEndsAfterTooManyWrongCodes(t *testing.T) {
+	ts := newTestServer(t)
+	c := newClient(t)
+	login(t, c, ts.URL, "alice", "s3cret-pass")
+	secret, _ := enrollTOTP(t, ts, c, fetchCSRFFromPage(t, c, ts.URL+"/profile"))
+
+	c2 := newClient(t)
+	csrf := identify(t, c2, ts.URL, "alice", "")
+	passwordStep(t, c2, ts.URL, csrf, "s3cret-pass").Body.Close()
+	for i := range maxPendingMFAFailures {
+		resp, err := c2.PostForm(ts.URL+"/login/mfa", url.Values{"_csrf": {csrf}, "code": {"000000"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong code %d: want 401, got %d", i+1, resp.StatusCode)
+		}
+	}
+	code, _ := totp.GenerateCode(secret, time.Now().Add(30*time.Second))
+	resp, err := c2.PostForm(ts.URL+"/login/mfa", url.Values{"_csrf": {csrf}, "code": {code}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Errorf("after too many wrong codes: want 303 to /login, got %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if status, _ := getPage(t, c2, ts.URL+"/profile"); status == http.StatusOK {
+		t.Error("the session must not be signed in")
+	}
+}

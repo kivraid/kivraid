@@ -25,6 +25,7 @@ func init() {
 		"Verify":              "Vérifier",
 		"Cancel and sign out": "Annuler et se déconnecter",
 		"Invalid code. Try again or use a recovery code.": "Code incorrect. Réessayez ou utilisez un code de secours.",
+		"Too many invalid codes. Sign in again.":          "Trop de codes incorrects. Reconnectez-vous.",
 
 		// Password reset.
 		"Reset password":                             "Réinitialiser le mot de passe",

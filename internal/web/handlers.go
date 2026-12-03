@@ -224,6 +224,8 @@ func (s *Server) handleLoginPasswordSubmit(w http.ResponseWriter, r *http.Reques
 		s.sessions.Remove(r.Context(), session.KeyPendingLogin)
 		s.sessions.Remove(r.Context(), session.KeyPendingAccount)
 		s.sessions.Put(r.Context(), session.KeyPendingMFA, user.ID)
+		s.sessions.Put(r.Context(), session.KeyPendingMFAAt, time.Now().Unix())
+		s.sessions.Put(r.Context(), session.KeyPendingMFAFailures, 0)
 		s.sessions.Put(r.Context(), session.KeyPendingNext, next)
 		http.Redirect(w, r, "/login/mfa", http.StatusSeeOther)
 		return
@@ -316,10 +318,43 @@ func (s *Server) completeLogin(w http.ResponseWriter, r *http.Request, user sqlc
 	return nil
 }
 
+// The second-factor step that follows a correct password lasts at most
+// pendingMFATTL and allows maxPendingMFAFailures wrong codes; then the
+// password must be entered again. Without these bounds, one correct
+// password would allow guessing codes for the whole session lifetime.
+const (
+	pendingMFATTL         = 10 * time.Minute
+	maxPendingMFAFailures = 5
+)
+
+// pendingMFAUser returns the user ID owing a second factor in this
+// session, or "" when there is none or it has run out (which clears it).
+func (s *Server) pendingMFAUser(ctx context.Context) string {
+	id := s.sessions.GetString(ctx, session.KeyPendingMFA)
+	if id == "" {
+		return ""
+	}
+	started := time.Unix(s.sessions.GetInt64(ctx, session.KeyPendingMFAAt), 0)
+	if time.Since(started) > pendingMFATTL ||
+		s.sessions.GetInt(ctx, session.KeyPendingMFAFailures) >= maxPendingMFAFailures {
+		s.clearPendingMFA(ctx)
+		return ""
+	}
+	return id
+}
+
+// clearPendingMFA ends the pending second-factor step.
+func (s *Server) clearPendingMFA(ctx context.Context) {
+	for _, key := range []string{session.KeyPendingMFA, session.KeyPendingMFAAt,
+		session.KeyPendingMFAFailures, session.KeyPendingNext} {
+		s.sessions.Remove(ctx, key)
+	}
+}
+
 // handleMFAChallengePage shows the second-factor prompt for a session that
 // passed the password step.
 func (s *Server) handleMFAChallengePage(w http.ResponseWriter, r *http.Request) {
-	if s.sessions.GetString(r.Context(), session.KeyPendingMFA) == "" {
+	if s.pendingMFAUser(r.Context()) == "" {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -327,7 +362,7 @@ func (s *Server) handleMFAChallengePage(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleMFAChallengeSubmit(w http.ResponseWriter, r *http.Request) {
-	pendingID := s.sessions.GetString(r.Context(), session.KeyPendingMFA)
+	pendingID := s.pendingMFAUser(r.Context())
 	if pendingID == "" {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
@@ -340,7 +375,7 @@ func (s *Server) handleMFAChallengeSubmit(w http.ResponseWriter, r *http.Request
 	}
 	ip := s.clientIP(r)
 	limitKey := s.accountLimitKey(r, user)
-	if s.userLimiter.Blocked(limitKey) {
+	if !s.ipLimiter.Allow(ip) || s.userLimiter.Blocked(limitKey) {
 		s.audit.Record(r.Context(), user.Username, audit.ActionLoginThrottled, "", "mfa", ip)
 		w.WriteHeader(http.StatusTooManyRequests)
 		s.render(w, r, "login_mfa.html", loginData{
@@ -367,16 +402,20 @@ func (s *Server) handleMFAChallengeSubmit(w http.ResponseWriter, r *http.Request
 	if !ok {
 		s.userLimiter.Allow(limitKey)
 		s.audit.Record(r.Context(), user.Username, audit.ActionLoginFailed, "", "mfa", ip)
+		failures := s.sessions.GetInt(r.Context(), session.KeyPendingMFAFailures) + 1
+		s.sessions.Put(r.Context(), session.KeyPendingMFAFailures, failures)
+		msg := s.t(r, "Invalid code. Try again or use a recovery code.")
+		if failures >= maxPendingMFAFailures {
+			s.clearPendingMFA(r.Context())
+			msg = s.t(r, "Too many invalid codes. Sign in again.")
+		}
 		w.WriteHeader(http.StatusUnauthorized)
-		s.render(w, r, "login_mfa.html", loginData{
-			CSRF: s.csrfToken(r.Context()), Error: s.t(r, "Invalid code. Try again or use a recovery code."),
-		})
+		s.render(w, r, "login_mfa.html", loginData{CSRF: s.csrfToken(r.Context()), Error: msg})
 		return
 	}
 
 	next := s.safeNext(s.sessions.GetString(r.Context(), session.KeyPendingNext), "/")
-	s.sessions.Remove(r.Context(), session.KeyPendingMFA)
-	s.sessions.Remove(r.Context(), session.KeyPendingNext)
+	s.clearPendingMFA(r.Context())
 	if err := s.completeLogin(w, r, user, next, loginPasswordTOTP); err != nil {
 		s.serverError(w, r, err)
 		return

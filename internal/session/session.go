@@ -40,6 +40,11 @@ const (
 	// carries the post-login redirect target across login steps.
 	KeyPendingMFA  = "pendingMFA"
 	KeyPendingNext = "pendingNext"
+	// KeyPendingMFAAt (Unix seconds) and KeyPendingMFAFailures bound the
+	// pending second-factor step in time and in wrong codes, after which
+	// the password must be entered again.
+	KeyPendingMFAAt       = "pendingMFAAt"
+	KeyPendingMFAFailures = "pendingMFAFailures"
 	// KeyMFAEnroll holds a not-yet-confirmed TOTP secret during profile
 	// enrollment.
 	KeyMFAEnroll = "mfaEnroll"
