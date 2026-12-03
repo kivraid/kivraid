@@ -75,12 +75,28 @@ var (
 	dark  = color.NRGBA{0x1f, 0x23, 0x28, 0xff}
 )
 
-// ErrUndecodable is returned for an image no registered decoder reads.
+// MaxSide is the largest width or height of an accepted icon, in pixels.
+// It bounds the memory a decode takes (about 64 MiB at 4096×4096), far
+// above what an icon needs.
+const MaxSide = 4096
+
+// ErrUndecodable is returned for an image no registered decoder reads, or
+// one larger than MaxSide.
 var ErrUndecodable = errors.New("appicon: unsupported or corrupt image")
 
 // Render decodes an uploaded icon and returns its square tile as a PNG.
 // An animated GIF contributes its first frame.
 func Render(data []byte, fit, bg string) ([]byte, error) {
+	// The header is read first: decoders allocate the whole image from
+	// the dimensions it declares, so a few hundred bytes claiming
+	// 60000×60000 pixels would cost gigabytes of memory.
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUndecodable, err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxSide || cfg.Height > MaxSide {
+		return nil, fmt.Errorf("%w: %dx%d exceeds %dx%d", ErrUndecodable, cfg.Width, cfg.Height, MaxSide, MaxSide)
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUndecodable, err)

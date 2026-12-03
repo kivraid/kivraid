@@ -2,9 +2,14 @@ package appicon
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/binary"
+	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"runtime"
 	"testing"
 )
 
@@ -134,4 +139,50 @@ func mustRender(t *testing.T, data []byte, fit, bg string) []byte {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// pngBomb returns a small PNG declaring a w×h RGBA image, with one
+// compressed row of pixel data: the decoder allocates the full image as
+// soon as it reaches the data.
+func pngBomb(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.WriteString("\x89PNG\r\n\x1a\n")
+	chunk := func(kind string, data []byte) {
+		binary.Write(&buf, binary.BigEndian, uint32(len(data)))
+		body := append([]byte(kind), data...)
+		buf.Write(body)
+		binary.Write(&buf, binary.BigEndian, crc32.ChecksumIEEE(body))
+	}
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], w)
+	binary.BigEndian.PutUint32(ihdr[4:], h)
+	ihdr[8], ihdr[9] = 8, 6 // 8-bit RGBA
+	chunk("IHDR", ihdr)
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(make([]byte, 1+4*int(w))) // one filtered row
+	zw.Close()
+	chunk("IDAT", z.Bytes())
+	return buf.Bytes()
+}
+
+// An image declaring dimensions over MaxSide is refused from its header,
+// before the decoder allocates memory for every pixel it claims.
+func TestRenderRefusesHugeImages(t *testing.T) {
+	for _, size := range [][2]uint32{{60000, 60000}, {MaxSide + 1, 1}, {1, MaxSide + 1}} {
+		if _, err := Render(pngBomb(t, size[0], size[1]), FitAuto, ""); !errors.Is(err, ErrUndecodable) {
+			t.Errorf("%dx%d: want ErrUndecodable, got %v", size[0], size[1], err)
+		}
+	}
+	// 4097×4097 is about 64 MiB once decoded: refused, it allocates
+	// next to nothing.
+	data := pngBomb(t, MaxSide+1, MaxSide+1)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	Render(data, FitAuto, "")
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 4<<20 {
+		t.Errorf("refusing a %dx%d image allocated %d bytes", MaxSide+1, MaxSide+1, grew)
+	}
 }
