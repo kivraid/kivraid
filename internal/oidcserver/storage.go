@@ -619,10 +619,13 @@ func (s *Storage) TerminateSession(ctx context.Context, userID string, clientID 
 
 func (s *Storage) RevokeToken(ctx context.Context, tokenOrTokenID string, userID string, clientID string) *oidc.Error {
 	if userID != "" {
-		// Access token: tokenOrTokenID is the token ID.
+		// op passes a token ID with a subject in two cases: an access token
+		// it decrypted, or a refresh token it resolved through
+		// GetRefreshTokenInfo (whose ID is the token's hash). Look for an
+		// access token first, then for a refresh token under that ID.
 		row, err := s.store.GetAccessToken(ctx, tokenOrTokenID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil // already gone: revocation is idempotent
+			return s.revokeRefreshToken(ctx, tokenOrTokenID, clientID)
 		}
 		if err != nil {
 			return oidc.ErrServerError().WithParent(err)
@@ -636,8 +639,14 @@ func (s *Storage) RevokeToken(ctx context.Context, tokenOrTokenID string, userID
 		return nil
 	}
 
-	// Refresh token: tokenOrTokenID is the raw token value.
-	id := HashToken(tokenOrTokenID)
+	// No subject: tokenOrTokenID is a raw refresh token value.
+	return s.revokeRefreshToken(ctx, HashToken(tokenOrTokenID), clientID)
+}
+
+// revokeRefreshToken deletes the refresh token stored under id (the hash of
+// its value) together with the access tokens minted from it. An unknown id
+// is not an error: revocation is idempotent.
+func (s *Storage) revokeRefreshToken(ctx context.Context, id, clientID string) *oidc.Error {
 	row, err := s.store.GetRefreshToken(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
