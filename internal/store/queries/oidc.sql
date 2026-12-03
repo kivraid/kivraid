@@ -52,6 +52,15 @@ DELETE FROM refresh_tokens WHERE id = $1;
 -- name: DeleteRefreshTokensByUserClient :exec
 DELETE FROM refresh_tokens WHERE user_id = $1 AND client_id = $2;
 
+-- name: DeleteAccessTokensBySession :exec
+-- The access tokens minted from the refresh tokens of one sign-in session.
+DELETE FROM access_tokens
+WHERE refresh_token_id IN (SELECT rt.id FROM refresh_tokens rt
+                           WHERE rt.user_id = $1 AND rt.client_id = $2 AND rt.session_id = $3);
+
+-- name: DeleteRefreshTokensBySession :exec
+DELETE FROM refresh_tokens WHERE user_id = $1 AND client_id = $2 AND session_id = $3;
+
 -- name: DeleteExpiredRefreshTokens :exec
 DELETE FROM refresh_tokens WHERE expires_at < $1;
 

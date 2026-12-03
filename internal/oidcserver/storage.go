@@ -606,6 +606,47 @@ func (s *Storage) GetRefreshTokenInfo(ctx context.Context, clientID string, toke
 	return row.UserID, row.ID, nil
 }
 
+// browserLogoutKey marks the context of an end_session request that ended
+// the requesting user's Kivraid session in their browser.
+type browserLogoutKey struct{}
+
+// WithBrowserLogout tells TerminateSessionFromRequest that this end_session
+// request signed userID out of their Kivraid session in this browser.
+func WithBrowserLogout(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, browserLogoutKey{}, userID)
+}
+
+// TerminateSessionFromRequest ends the application's tokens on an
+// RP-initiated logout. When the user signed out in their browser, all of
+// their tokens for the application go, as with TerminateSession. A request
+// carrying only an id_token_hint (op accepts expired ones, as logout often
+// comes after the ID token lapsed) proves possession of an ID token and
+// nothing more: one leaked through a logged logout URL must not end the
+// user's other sessions with the application, so only the tokens of the
+// session that ID token was issued in go.
+func (s *Storage) TerminateSessionFromRequest(ctx context.Context, req *op.EndSessionRequest) (string, error) {
+	if req.UserID == "" || req.ClientID == "" {
+		return req.RedirectURI, nil
+	}
+	if userID, _ := ctx.Value(browserLogoutKey{}).(string); userID == req.UserID {
+		return req.RedirectURI, s.TerminateSession(ctx, req.UserID, req.ClientID)
+	}
+	if req.IDTokenHintClaims == nil || req.IDTokenHintClaims.SessionID == "" {
+		return req.RedirectURI, nil
+	}
+	if err := s.store.DeleteAccessTokensBySession(ctx, sqlcgen.DeleteAccessTokensBySessionParams{
+		UserID: req.UserID, ClientID: req.ClientID, SessionID: req.IDTokenHintClaims.SessionID,
+	}); err != nil {
+		return "", err
+	}
+	if err := s.store.DeleteRefreshTokensBySession(ctx, sqlcgen.DeleteRefreshTokensBySessionParams{
+		UserID: req.UserID, ClientID: req.ClientID, SessionID: req.IDTokenHintClaims.SessionID,
+	}); err != nil {
+		return "", err
+	}
+	return req.RedirectURI, nil
+}
+
 func (s *Storage) TerminateSession(ctx context.Context, userID string, clientID string) error {
 	if err := s.store.DeleteAccessTokensByUserClient(ctx, sqlcgen.DeleteAccessTokensByUserClientParams{
 		UserID: userID, ClientID: clientID,

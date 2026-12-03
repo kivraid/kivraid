@@ -133,6 +133,24 @@ func (q *Queries) DeleteAccessTokensByRefreshToken(ctx context.Context, refreshT
 	return err
 }
 
+const deleteAccessTokensBySession = `-- name: DeleteAccessTokensBySession :exec
+DELETE FROM access_tokens
+WHERE refresh_token_id IN (SELECT rt.id FROM refresh_tokens rt
+                           WHERE rt.user_id = $1 AND rt.client_id = $2 AND rt.session_id = $3)
+`
+
+type DeleteAccessTokensBySessionParams struct {
+	UserID    string
+	ClientID  string
+	SessionID string
+}
+
+// The access tokens minted from the refresh tokens of one sign-in session.
+func (q *Queries) DeleteAccessTokensBySession(ctx context.Context, arg DeleteAccessTokensBySessionParams) error {
+	_, err := q.db.ExecContext(ctx, deleteAccessTokensBySession, arg.UserID, arg.ClientID, arg.SessionID)
+	return err
+}
+
 const deleteAccessTokensByUserClient = `-- name: DeleteAccessTokensByUserClient :exec
 DELETE FROM access_tokens WHERE user_id = $1 AND client_id = $2
 `
@@ -221,6 +239,21 @@ func (q *Queries) DeleteRefreshToken(ctx context.Context, id string) (int64, err
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteRefreshTokensBySession = `-- name: DeleteRefreshTokensBySession :exec
+DELETE FROM refresh_tokens WHERE user_id = $1 AND client_id = $2 AND session_id = $3
+`
+
+type DeleteRefreshTokensBySessionParams struct {
+	UserID    string
+	ClientID  string
+	SessionID string
+}
+
+func (q *Queries) DeleteRefreshTokensBySession(ctx context.Context, arg DeleteRefreshTokensBySessionParams) error {
+	_, err := q.db.ExecContext(ctx, deleteRefreshTokensBySession, arg.UserID, arg.ClientID, arg.SessionID)
+	return err
 }
 
 const deleteRefreshTokensByUserClient = `-- name: DeleteRefreshTokensByUserClient :exec

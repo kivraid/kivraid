@@ -495,6 +495,7 @@ func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
 		// Every application of the session is told, the initiating one
 		// included: it may have other tabs or devices to sign out.
 		s.logoutSessionApps(r.Context(), sids...)
+		r = r.WithContext(oidcserver.WithBrowserLogout(r.Context(), userID))
 	}
 	// The Kivraid session is now gone regardless. If the RP asked to be
 	// returned to a post_logout_redirect_uri not registered for it, op would
