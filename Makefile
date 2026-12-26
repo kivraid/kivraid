@@ -1,6 +1,6 @@
-TAILWIND_VERSION := v4.3.3
+TAILWIND_VERSION := v4.3.5
 SQLC_VERSION     := v1.31.1
-AIR_VERSION      := v1.67.4
+AIR_VERSION      := v1.68.0
 
 OS   := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 ARCH := $(shell uname -m)
