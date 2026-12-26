@@ -278,9 +278,9 @@ func (m *Manager) ChangePassword(ctx context.Context, user sqlcgen.User, current
 	if err := conn.Bind(*user.LdapDn, current); err != nil {
 		return ErrBadCredentials
 	}
-	// Empty user identity means "the bound user" (most compatible across
-	// OpenLDAP and LLDAP).
-	if _, err := conn.PasswordModify(goldap.NewPasswordModifyRequest("", current, newPassword)); err != nil {
+	// Name the user explicitly: RFC 3062 lets an empty identity mean "the
+	// bound user", but LLDAP refuses it.
+	if _, err := conn.PasswordModify(goldap.NewPasswordModifyRequest(*user.LdapDn, current, newPassword)); err != nil {
 		return fmt.Errorf("password modify: %w", err)
 	}
 	m.log.Info("ldap password changed", "user", user.Username, "source", src.Name)

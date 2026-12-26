@@ -88,9 +88,9 @@ minimal) is a default pick, easy to re-skin later via design tokens.
   the directory. Targets: **OpenLDAP and LLDAP** — both support the
   Password Modify extended operation (RFC 3062), which is the single code
   path we implement (no Active Directory `unicodePwd` handling in v1).
-  Requires a service account with write permission, or the operation can
-  be performed on the user's own bound connection where the directory's
-  ACLs allow self-service password change.
+  The operation is performed on the user's own bound connection, so the
+  directory's ACLs must allow self-service password change; the service
+  account needs no write permission.
 - **Password reset** (opt-in per source, default off) is distinct from
   write-back: the "forgot password" email flow and admin-initiated resets
   set a new password *without* knowing the current one, so they bind as the

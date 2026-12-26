@@ -1,6 +1,7 @@
 package ldap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -304,6 +305,90 @@ func TestChangePasswordWriteback(t *testing.T) {
 	}
 	if err := m.ChangePassword(ctx, user, testAlicePW, "another-pass"); !errors.Is(err, ErrWritebackDisabled) {
 		t.Fatalf("want ErrWritebackDisabled, got %v", err)
+	}
+}
+
+// recordingProxy relays TCP connections to addr and records what clients
+// send: gldap does not expose the value of extended operations.
+type recordingProxy struct {
+	mu   sync.Mutex
+	sent bytes.Buffer
+}
+
+func (p *recordingProxy) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sent.Write(b)
+}
+
+func (p *recordingProxy) contains(b []byte) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Contains(p.sent.Bytes(), b)
+}
+
+// startRecordingProxy returns the proxy and the address it listens on.
+func startRecordingProxy(t *testing.T, addr string) (*recordingProxy, string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	p := &recordingProxy{}
+	go func() {
+		for {
+			client, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer client.Close()
+				server, err := net.Dial("tcp", addr)
+				if err != nil {
+					return
+				}
+				defer server.Close()
+				go func() {
+					_, _ = io.Copy(client, server)
+					client.Close()
+				}()
+				// Record before relaying, so that a request is always
+				// recorded by the time its response arrives.
+				_, _ = io.Copy(server, io.TeeReader(client, p))
+			}()
+		}
+	}()
+	return p, l.Addr().String()
+}
+
+// LLDAP refuses a Password Modify request without a user identity, although
+// RFC 3062 makes it optional.
+func TestChangePasswordNamesTheUser(t *testing.T) {
+	m, st := newTestManager(t)
+	ctx := context.Background()
+
+	user, err := m.Authenticate(ctx, "alice", testAlicePW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.GetLdapSource(ctx, "src1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, addr := startRecordingProxy(t, strings.TrimPrefix(src.Url, "ldap://"))
+	if _, err := st.DB.Exec(`UPDATE ldap_sources SET url = 'ldap://` + addr + `'`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.ChangePassword(ctx, user, testAlicePW, "brand-new-pass"); err != nil {
+		t.Fatalf("change password: %v", err)
+	}
+	// userIdentity is the [0] element of the request value. The DN in the
+	// bind request is a plain OCTET STRING (0x04), so it cannot match.
+	identity := append([]byte{0x80, byte(len(testAliceDN))}, testAliceDN...)
+	if !proxy.contains(identity) {
+		t.Error("password modify request does not carry the user's DN")
 	}
 }
 

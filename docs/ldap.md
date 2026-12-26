@@ -42,6 +42,41 @@ The saved bind password is only reused with the URL and TLS settings it was
 entered for: pointing a directory at another server, or turning StartTLS or
 certificate verification off, asks for it again.
 
+## Password changes and resets
+
+Two independent options on each directory let Kivraid write passwords.
+They do not need the same permissions:
+
+| Option | Used for | Who writes | Default |
+| --- | --- | --- | --- |
+| **Password write-back** | Users changing their password from their profile; the current password is required | The user, on their own connection | On |
+| **Password reset** | "Forgot password" emails and resets by an administrator | The service account | Off |
+
+Write-back needs no write permission for the service account. A reset does,
+so it cannot work with an anonymous service bind, and the email flow also
+needs SMTP to be configured. That permission lets the service account take
+over any account it covers: grant it only if you enable **Password reset**.
+
+Use `ldaps://` or StartTLS with either option, since passwords travel over
+the connection.
+
+**OpenLDAP** — users need write access to their own `userPassword`; add the
+service account's line only for resets:
+
+```
+olcAccess: {0}to attrs=userPassword
+  by self write
+  by dn.exact="cn=kivraid,dc=example,dc=org" write
+  by anonymous auth
+  by * none
+```
+
+**LLDAP** — users can change their own password without further setup. For
+resets, add the service account to the `lldap_password_manager` group, which
+cannot change the passwords of LLDAP administrators.
+
+**Active Directory** — neither option is supported: untick both.
+
 ## Email addresses
 
 By default, applications receive `email_verified: false` for directory
